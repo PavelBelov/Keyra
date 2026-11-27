@@ -13,3 +13,4 @@ dist/
 .root/
 docs/
 .release/
+store-demo/*
