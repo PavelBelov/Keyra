@@ -1,14 +1,14 @@
 # Release dependency and artwork audit
 
-Runtime inventory refreshed on November 13, 2026 for Keyra 0.1.2, version code 3,
+Runtime inventory refreshed on November 28, 2026 for Keyra 0.1.3, version code 4,
 package `xnet13.keyra`, using Gradle 9.1.0, AGP 8.13.2, and Kotlin 2.3.21.
 The original embedded-source and artwork review was performed on November 10, 2026.
 
 ## Runtime artifacts
 
-The Gradle `releaseRuntimeClasspath` was resolved rather than inferred from direct dependency declarations. It selects 67 unique external JAR/AAR artifacts: 66 declaring Apache-2.0 and Kotpass 0.13.0 declaring MIT. Identical repeated selections of the same coordinate, filename, type, and hash are counted once. No proprietary advertising, analytics, Google Play Services, Firebase, or Billing SDK is present in this resolved graph. `com.google.guava:listenablefuture:1.0` is a free Apache-2.0 library, not Google Play Services.
+The Gradle `releaseRuntimeClasspath` was resolved rather than inferred from direct dependency declarations. It selects 69 unique external JAR/AAR artifacts: 68 declaring Apache-2.0 and Kotpass 0.13.0 declaring MIT. Identical repeated selections of the same coordinate, filename, type, and hash are counted once. No proprietary advertising, analytics, Google Play Services, Firebase, or Billing SDK is present in this resolved graph. `com.google.guava:listenablefuture:1.0` is a free Apache-2.0 library, not Google Play Services.
 
-[dependency-audit.json](dependency-audit.json) records each selected coordinate, filename/type, SHA-256 of the downloaded artifact, primary POM URL/hash, declared license name, and license POM URL/hash. Guava ListenableFuture has no local license declaration and inherits Apache-2.0 from `com.google.guava:guava-parent:26.0-android`; the report resolves that parent explicitly. All other artifacts declare licenses in their own POM.
+[dependency-audit.json](dependency-audit.json) records each selected coordinate, filename/type, SHA-256 of the downloaded artifact, primary POM URL/hash, declared license name, and license POM URL/hash. Guava ListenableFuture has no local license declaration and inherits Apache-2.0 from `com.google.guava:guava-parent:26.0-android`; the report resolves that parent explicitly. ZXing Core 3.4.1 inherits Apache-2.0 from com.google.zxing:zxing-parent:3.4.1. The other artifacts declare their licenses in their own POM.
 
 The resolved stdlib and Kotlin compiler plugin versions are both 2.3.21. View Binding resolves to 8.13.2 with the Android Gradle Plugin. Okio resolves to 3.15.0 via Kotpass. Neither should be reported merely as the versions requested by a direct dependency.
 

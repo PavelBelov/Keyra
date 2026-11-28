@@ -45,11 +45,11 @@ F-Droid build также самостоятельно выполняет сра�
 Команды выполняются из корня Keyra.
 
 После публикации релиза на JDK 21 подготовьте его публичные входные файлы
-(пример для версии 0.1.2; тег и APK должны уже существовать):
+(пример для версии 0.1.3; тег и APK должны уже существовать):
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$keyraVersion = '0.1.2'
+$keyraVersion = '0.1.3'
 $keyraTag = 'v' + $keyraVersion
 $checkDir = Join-Path $PWD.Path 'dist/fdroid-check'
 New-Item -ItemType Directory -Force $checkDir | Out-Null
@@ -60,7 +60,7 @@ $base = "https://github.com/PavelBelov/Keyra/releases/download/$keyraTag"
 Invoke-WebRequest "$base/release.json" -OutFile (Join-Path $checkDir 'upstream-release.json')
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile (Join-Path $checkDir 'SHA256SUMS')
 Invoke-WebRequest "$base/keyra-$keyraVersion.apk" -OutFile (Join-Path $checkDir "keyra-$keyraVersion.apk")
-Copy-Item fdroid/metadata/xnet13.keyra.yml (Join-Path $checkDir 'xnet13.keyra.yml')
+Copy-Item ../fdroiddata/metadata/xnet13.keyra.yml (Join-Path $checkDir 'xnet13.keyra.yml')
 docker build --progress plain -t keyra-fdroid-check:local -f fdroid/verification/Dockerfile fdroid/verification
 ```
 

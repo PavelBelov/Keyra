@@ -128,7 +128,7 @@ class KeyraRelease {
             }
         }
         def recipe = read("fdroid/metadata/${result.applicationId}.yml")
-        def fingerprint = (recipe =~ /(?m)^AllowedAPKSigningKeys:\n  - ([a-f0-9]{64})$/)
+        def fingerprint = (recipe =~ /(?m)^AllowedAPKSigningKeys: ([a-f0-9]{64})$/)
         requireCondition(fingerprint.find(), 'Missing F-Droid signing certificate fingerprint')
         result.certificateSha256 = fingerprint.group(1)
         def notes = LOCALES.collect { locale ->

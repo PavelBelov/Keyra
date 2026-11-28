@@ -36,13 +36,22 @@ tasks.register('validateFdroid') {
         requireCondition(build.versionCode == properties.getProperty('application.version.code').toInteger(), 'Recipe versionCode differs from app-info.properties')
         requireCondition(recipe.CurrentVersion == build.versionName && recipe.CurrentVersionCode == build.versionCode, 'Recipe current version differs from its latest build')
         requireCondition(build.commit == "v${build.versionName}".toString(), 'Release tag and versionName differ')
+        requireCondition(recipe.AutoUpdateMode == 'Version' && recipe.UpdateCheckMode.startsWith('Tags '), 'Expected tag-based automatic updates')
+        requireCondition(build.commit.matches(recipe.UpdateCheckMode.substring(5)), 'Release tag does not match UpdateCheckMode')
+        def fields = recipe.UpdateCheckData.split(/\|/, -1)
+        requireCondition(fields.size() == 4 && fields[0] == 'app-info.properties' && fields[2] == '.', 'Expected both update checks to read app-info.properties')
+        def source = read(fields[0]).readLines().join('\n')
+        [[fields[1], build.versionCode.toString()], [fields[3], build.versionName]].each { regex, expected ->
+            def match = source =~ regex
+            requireCondition(match.find() && match.group(1) == expected, "UpdateCheckData does not extract ${expected}")
+        }
         requireCondition(build.subdir == 'app' && build.gradle instanceof List && build.gradle.contains('yes'), 'Expected the unflavoured app release build')
         [License: 'license.spdx', AuthorName: 'developer.name', SourceCode: 'project.source', IssueTracker: 'project.issues'].each { field, key ->
             requireCondition(recipe[field] == properties.getProperty(key), "Recipe ${field} differs from the project")
         }
         requireCondition(recipe.Binaries instanceof String && recipe.Binaries.contains('/releases/download/v%v/') && recipe.Binaries.endsWith('keyra-%v.apk'), 'Expected a versioned developer-signed reference APK URL')
         def validHash = { value -> value instanceof String && value ==~ /[a-f0-9]{64}/ }
-        requireCondition(recipe.AllowedAPKSigningKeys instanceof List && !recipe.AllowedAPKSigningKeys.isEmpty() && recipe.AllowedAPKSigningKeys.every(validHash), 'Invalid signing certificate SHA-256')
+        requireCondition(validHash(recipe.AllowedAPKSigningKeys), 'Invalid signing certificate SHA-256')
         ['en-US', 'ru-RU'].each { locale ->
             def base = "fastlane/metadata/android/${locale}"
             ['title.txt': 50, 'short_description.txt': 80, 'full_description.txt': 4000, ("changelogs/${build.versionCode}.txt".toString()): 500].each { name, limit ->
