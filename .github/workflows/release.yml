@@ -163,25 +163,9 @@ jobs:
   rustore:
     needs: [build, publish]
     if: vars.RUSTORE_ENABLED == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    concurrency:
-      group: rustore-production
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/tags/${{ needs.build.outputs.tag }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-signed
-          path: dist/release
-      - name: Verify signed release artifact
-        working-directory: dist/release
-        run: sha256sum --check SHA256SUMS
-      - name: Submit signed APK for automatic publication after moderation
-        env:
-          RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
-          RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
-        run: node scripts/publish-rustore.mjs
+    uses: ./.github/workflows/rustore.yml
+    with:
+      tag: ${{ needs.build.outputs.tag }}
+    secrets:
+      RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
+      RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}

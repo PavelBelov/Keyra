@@ -1,0 +1,59 @@
+name: Publish GitHub Release to RuStore
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      RUSTORE_KEY_ID:
+        required: true
+      RUSTORE_PRIVATE_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag, for example v0.1.3'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: rustore-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download and verify the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" == false ]]
+          apk="keyra-${TAG#v}.apk"
+          dir=dist/release
+          gh release download "$TAG" --dir "$dir" -p "$apk" -p SHA256SUMS -p release.json
+          commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          code=$(jq -er --arg tag "$TAG" --arg apk "$apk" --arg commit "$commit" '
+            select(.tag == $tag and .apk == $apk and .commit == $commit and .applicationId == "xnet13.keyra")
+            | .code | select(type == "number" and . > 0 and floor == .)' "$dir/release.json")
+          (cd "$dir" && sha256sum "$apk" | diff - SHA256SUMS)
+          git show "refs/tags/$TAG:fastlane/metadata/android/ru-RU/changelogs/$code.txt" > "$dir/ru-notes.txt"
+      - name: Submit APK for automatic publication after moderation
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/rustore/russian-trusted-root-ca.pem
+          RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
+          RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
+        run: node scripts/publish-rustore.mjs

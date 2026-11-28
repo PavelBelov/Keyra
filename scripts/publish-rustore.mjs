@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 const releaseDir = 'dist/release';
 const release = JSON.parse(await readFile(`${releaseDir}/release.json`, 'utf8'));
-const notes = await readFile(`fastlane/metadata/android/ru-RU/changelogs/${release.code}.txt`, 'utf8');
+const notes = await readFile(`${releaseDir}/ru-notes.txt`, 'utf8');
 const apk = new Blob([await readFile(`${releaseDir}/${release.apk}`)], {
   type: 'application/vnd.android.package-archive',
 });
