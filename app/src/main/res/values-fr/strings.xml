@@ -133,7 +133,7 @@
     <string name="ui_app_theme_150">Thème de l\'application</string>
     <string name="ui_security_151">Sécurité</string>
     <string name="ui_clear_clipboard_seconds_152">Effacer le presse-papiers, secondes</string>
-    <string name="ui_lock_after_leaving_seconds_153">Verrouiller après avoir quitté, secondes</string>
+    <string name="ui_lock_after_leaving_seconds_153">Verrouillage automatique, secondes</string>
     <string name="ui_integration_154">Intégration</string>
     <string name="ui_android_autofill_155">Saisie automatique Android</string>
     <string name="ui_quick_unlock_157">Déverrouillage rapide</string>
@@ -147,7 +147,7 @@
     <string name="ui_after_s_169">Après %1$s s</string>
     <string name="ui_s_170">%1$s s</string>
     <string name="ui_clear_clipboard_172">Effacer le presse-papiers</string>
-    <string name="ui_lock_after_leaving_173">Verrouiller après avoir quitté</string>
+    <string name="ui_lock_after_leaving_173">Verrouillage automatique</string>
     <string name="ui_no_key_file_is_stored_175">Aucun fichier clé enregistré</string>
     <string name="ui_could_not_export_the_key_file_176">Impossible d\'exporter le fichier clé</string>
     <string name="ui_trust_this_browser_177">Faire confiance à ce navigateur ?</string>

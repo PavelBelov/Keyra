@@ -1,6 +1,7 @@
 package app.keyra
 
 import android.content.Context
+import android.os.Parcelable
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -23,6 +24,11 @@ import java.util.UUID
 /** Shared search controls, results, folder navigation rows and empty state for vault entry pickers. */
 class EntrySearchView(context: Context, click: (Row) -> Unit, longClick: (Row) -> Unit = {}) : FrameLayout(context) {
     val adapter = RowsAdapter(click, longClick)
+    private val recycler = RecyclerView(context).apply {
+        layoutManager = LinearLayoutManager(context); adapter = this@EntrySearchView.adapter
+        setHasFixedSize(false); setPadding(0, dp(8), 0, dp(104)); clipToPadding = false
+    }
+    private var displayedQuery: String? = null
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private val emptyTitle = TextView(context).apply {
         textSize = 20f; gravity = Gravity.CENTER; setTextColor(context.getColor(R.color.settings_text))
@@ -37,10 +43,7 @@ class EntrySearchView(context: Context, click: (Row) -> Unit, longClick: (Row) -
         addView(emptyTitle); addView(emptyHint)
     }
     init {
-        addView(RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context); adapter = this@EntrySearchView.adapter
-            setHasFixedSize(false); setPadding(0, dp(8), 0, dp(104)); clipToPadding = false
-        }, LayoutParams(-1, -1))
+        addView(recycler, LayoutParams(-1, -1))
         addView(empty, LayoutParams(-1, -1))
     }
 
@@ -66,8 +69,15 @@ class EntrySearchView(context: Context, click: (Row) -> Unit, longClick: (Row) -
         } else db.searchUnprotected(query).flatMap { (folder, entries) -> entries.filter(::allowed).map { row(it, folder.name) } }
     }
 
-    fun show(rows: List<Row>, query: String) {
-        adapter.submitList(rows)
+    fun saveScrollState(query: String): Parcelable? =
+        if (displayedQuery == query && adapter.currentList.isNotEmpty()) recycler.layoutManager?.onSaveInstanceState() else null
+
+    fun show(rows: List<Row>, query: String, scrollState: Parcelable? = null) {
+        adapter.submitList(rows) {
+            displayedQuery = query
+            // Restore only after the results have reached the adapter.
+            if (scrollState != null) recycler.layoutManager?.onRestoreInstanceState(scrollState)
+        }
         emptyTitle.text = L10n.text(context, if (query.isBlank()) R.string.vault_empty else R.string.search_empty)
         emptyHint.text = L10n.text(context, if (query.isBlank()) R.string.vault_empty_hint else R.string.search_empty_hint)
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE

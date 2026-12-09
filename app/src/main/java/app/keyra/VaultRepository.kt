@@ -44,11 +44,25 @@ class VaultRepository(private val context: Context) {
     private var unlockMaterial: EncryptedValue? = null
     private val importConflict = File(store.directory, "import-conflict.kdbx")
     private val lockHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val lockAction = Runnable { lock() }
-    fun scheduleLock() { lockHandler.removeCallbacks(lockAction); lockHandler.postDelayed(lockAction, store.preferences.getInt("lockSeconds", 60) * 1000L) }
-    fun cancelScheduledLock() { lockHandler.removeCallbacks(lockAction) }
+    private val lockAction = Runnable { autoLock.onTimeout() }
+    private val autoLock: VaultAutoLock = VaultAutoLock(
+        timeoutMillis = { store.preferences.getInt("lockSeconds", 60) * 1000L },
+        now = android.os.SystemClock::elapsedRealtime,
+        schedule = { delay -> lockHandler.removeCallbacks(lockAction); lockHandler.postDelayed(lockAction, delay) },
+        cancel = { lockHandler.removeCallbacks(lockAction) },
+        lock = ::lock
+    )
+    private fun onLockThread(action: () -> Unit) {
+        if (android.os.Looper.myLooper() == lockHandler.looper) action() else lockHandler.post { action() }
+    }
+    fun activityStarted(activity: Any) = onLockThread { autoLock.activityStarted(activity) }
+    fun activityStopped(activity: Any, changingConfigurations: Boolean) = onLockThread { autoLock.activityStopped(activity, changingConfigurations) }
+    fun userInteraction() = onLockThread { autoLock.userInteraction() }
+    fun lockTimeoutChanged() = onLockThread { autoLock.timeoutChanged() }
+    private fun vaultOpened() = onLockThread { if (mutableDb.value != null) autoLock.vaultOpened() }
 
     fun lock() {
+        onLockThread { autoLock.vaultLocked() }
         app.keyra.passkeys.PasskeyEditorRequests.onLock()
         app.keyra.passkeys.PasskeySavedEntry.clear()
         generation++; preparedConflictReview = null; mutableDb.value = null; unlockMaterial = null
@@ -95,6 +109,7 @@ class VaultRepository(private val context: Context) {
                 secrets.putVaultKeyfile(selectedKey)
                 val bytes = material(password, selectedKey); remember(bytes); bytes.fill(0)
                 mutableDb.value = db
+                vaultOpened()
                 if (store.preferences.getBoolean("conflict", false)) tryResolveSavedConflict()
             }
         } finally { selectedKey?.fill(0) }
@@ -118,7 +133,7 @@ class VaultRepository(private val context: Context) {
         val db = Kdbx.create(Kdbx.credentials(password, keyfile), L10n.text(context, R.string.ui_passwords_299), L10n.text(context, R.string.ui_recycle_bin_298))
         writeWithKeyfile(keyfile) { Kdbx.write(db, store.local) }
         secrets.remove("quick")
-        if (token == generation) { val bytes = material(password, keyfile); remember(bytes); bytes.fill(0); mutableDb.value = db }
+        if (token == generation) { val bytes = material(password, keyfile); remember(bytes); bytes.fill(0); mutableDb.value = db; vaultOpened() }
         store.log("DATABASE_CREATED")
     }
     suspend fun openExternal(file: File, password: String, keyfile: ByteArray?, connection: Connection?) = operation {
@@ -128,7 +143,7 @@ class VaultRepository(private val context: Context) {
         writeWithKeyfile(keyfile) { atomicCopy(file, store.local) }
         secrets.remove("quick")
         if (connection != null) { providers.save(connection); atomicCopy(file, store.baseline); store.complete(file.sha256()) }
-        if (token == generation) { val bytes = material(password, keyfile); remember(bytes); bytes.fill(0); mutableDb.value = db }
+        if (token == generation) { val bytes = material(password, keyfile); remember(bytes); bytes.fill(0); mutableDb.value = db; vaultOpened() }
         store.log("DATABASE_OPENED")
     }
     suspend fun download(connection: Connection, target: File) = withContext(Dispatchers.IO) { providers.create(connection).download(target) }

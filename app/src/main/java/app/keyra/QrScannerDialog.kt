@@ -61,6 +61,7 @@ class QrScannerDialog(context: Context, title: Int, private val scanned: (String
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window?.trackUserActivity((context.applicationContext as KeyraApp).repository::userInteraction)
     }
 
     override fun onStart() {

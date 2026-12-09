@@ -133,7 +133,7 @@
     <string name="ui_app_theme_150">App theme</string>
     <string name="ui_security_151">Security</string>
     <string name="ui_clear_clipboard_seconds_152">Clear clipboard, seconds</string>
-    <string name="ui_lock_after_leaving_seconds_153">Lock after leaving, seconds</string>
+    <string name="ui_lock_after_leaving_seconds_153">Auto-lock, seconds</string>
     <string name="ui_integration_154">Integration</string>
     <string name="ui_android_autofill_155">Android Autofill</string>
     <string name="ui_quick_unlock_157">Quick unlock</string>
@@ -147,7 +147,7 @@
     <string name="ui_after_s_169">After %1$s s</string>
     <string name="ui_s_170">%1$s s</string>
     <string name="ui_clear_clipboard_172">Clear clipboard</string>
-    <string name="ui_lock_after_leaving_173">Lock after leaving</string>
+    <string name="ui_lock_after_leaving_173">Auto-lock</string>
     <string name="ui_no_key_file_is_stored_175">No key file is stored</string>
     <string name="ui_could_not_export_the_key_file_176">Could not export the key file</string>
     <string name="ui_trust_this_browser_177">Trust this browser?</string>

@@ -1,6 +1,7 @@
 package app.keyra
 
 import android.app.Application
+import android.os.Parcelable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.keemobile.kotpass.database.getEntry
@@ -20,8 +21,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repository = (application as KeyraApp).repository
     var group: UUID? = null
     var entry: UUID? = null
+    var searchScrollState: Parcelable? = null
+    val folderScrollStates = mutableMapOf<UUID, Parcelable>()
     var query = ""
+        set(value) {
+            if (field != value) searchScrollState = null
+            field = value
+        }
     var searching = false
+        set(value) {
+            if (!value) searchScrollState = null
+            field = value
+        }
     var autofillInitialized = false
     var autofillPickerToken: String? = null
     var linkingAutofill = false

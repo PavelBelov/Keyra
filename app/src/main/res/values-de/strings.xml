@@ -133,7 +133,7 @@
     <string name="ui_app_theme_150">App-Design</string>
     <string name="ui_security_151">Sicherheit</string>
     <string name="ui_clear_clipboard_seconds_152">Zwischenablage leeren, Sekunden</string>
-    <string name="ui_lock_after_leaving_seconds_153">Sperren nach Verlassen, Sekunden</string>
+    <string name="ui_lock_after_leaving_seconds_153">Automatische Sperre, Sekunden</string>
     <string name="ui_integration_154">Integration</string>
     <string name="ui_android_autofill_155">Android-Autofill</string>
     <string name="ui_quick_unlock_157">Schnellentsperrung</string>
@@ -147,7 +147,7 @@
     <string name="ui_after_s_169">Nach %1$s s</string>
     <string name="ui_s_170">%1$s s</string>
     <string name="ui_clear_clipboard_172">Zwischenablage leeren</string>
-    <string name="ui_lock_after_leaving_173">Nach dem Verlassen sperren</string>
+    <string name="ui_lock_after_leaving_173">Automatische Sperre</string>
     <string name="ui_no_key_file_is_stored_175">Keine Schlüsseldatei gespeichert</string>
     <string name="ui_could_not_export_the_key_file_176">Schlüsseldatei konnte nicht exportiert werden</string>
     <string name="ui_trust_this_browser_177">Diesem Browser vertrauen?</string>

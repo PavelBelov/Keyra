@@ -52,6 +52,7 @@ class PasskeyProviderActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.trackUserActivity(repo::userInteraction)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setResult(RESULT_CANCELED)
         creating = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) != null
@@ -71,14 +72,14 @@ class PasskeyProviderActivity : AppCompatActivity() {
         }
         if (repo.database.value == null) unlockForm() else ready()
     }
-    override fun onResume() { super.onResume(); repo.cancelScheduledLock() }
+    override fun onStart() { super.onStart(); repo.activityStarted(this) }
     override fun onPostResume() { super.onPostResume(); if (autoQuick) { autoQuick = false; quickUnlock() } }
     override fun onStop() {
         super.onStop()
         password?.text?.clear()
         if (running && !completed) { fail(reason = "STOPPED"); attempt?.cancel() }
         biometric?.cancelAuthentication()
-        if (!isChangingConfigurations) repo.scheduleLock()
+        repo.activityStopped(this, isChangingConfigurations)
     }
     override fun onDestroy() { verificationAction = null; target = null; editorDraft = null; password?.text?.clear(); biometric?.cancelAuthentication(); super.onDestroy() }
 

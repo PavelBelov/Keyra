@@ -133,7 +133,7 @@
     <string name="ui_app_theme_150">Tema dell\'app</string>
     <string name="ui_security_151">Sicurezza</string>
     <string name="ui_clear_clipboard_seconds_152">Cancella appunti, secondi</string>
-    <string name="ui_lock_after_leaving_seconds_153">Blocca dopo l\'uscita, secondi</string>
+    <string name="ui_lock_after_leaving_seconds_153">Blocco automatico, secondi</string>
     <string name="ui_integration_154">Integrazione</string>
     <string name="ui_android_autofill_155">Compilazione automatica Android</string>
     <string name="ui_quick_unlock_157">Sblocco rapido</string>
@@ -147,7 +147,7 @@
     <string name="ui_after_s_169">Dopo %1$s s</string>
     <string name="ui_s_170">%1$s s</string>
     <string name="ui_clear_clipboard_172">Cancella appunti</string>
-    <string name="ui_lock_after_leaving_173">Blocca dopo l\'uscita</string>
+    <string name="ui_lock_after_leaving_173">Blocco automatico</string>
     <string name="ui_no_key_file_is_stored_175">Nessun file chiave salvato</string>
     <string name="ui_could_not_export_the_key_file_176">Impossibile esportare il file chiave</string>
     <string name="ui_trust_this_browser_177">Considerare attendibile questo browser?</string>

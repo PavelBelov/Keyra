@@ -946,6 +946,153 @@ class EntryUiTest {
         } finally { FillRequests.remove(token) }
     }
 
+    @Test fun returningFromEntryRestoresSearchQueryAndResults() {
+        click(R.id.searchButton)
+        onUi { activity.findViewById<EditText>(R.id.headerSearch).setText("Synthetic") }
+        fun awaitResults() {
+            await {
+                activity.findViewById<View>(R.id.headerSearch).visibility == View.VISIBLE &&
+                    descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>()
+                        .any { it.text.toString() == "UI Synthetic Entry" }
+            }
+            onUi { assertEquals("Synthetic", activity.findViewById<EditText>(R.id.headerSearch).text.toString()) }
+        }
+        awaitResults()
+        for (systemBack in listOf(false, true)) {
+            onUi {
+                val title = descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>()
+                    .first { it.text.toString() == "UI Synthetic Entry" }
+                ((title.parent as View).parent as View).performClick()
+            }
+            await { activity.findViewById<ImageButton>(R.id.editButton).visibility == View.VISIBLE }
+            click(R.id.editButton)
+            click(R.id.navigateBack)
+            await { activity.findViewById<ImageButton>(R.id.editButton).visibility == View.VISIBLE }
+            if (systemBack) {
+                await { ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            } else click(R.id.navigateBack)
+            awaitResults()
+        }
+        click(R.id.closeSearch)
+        onUi {
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.headerSearch).visibility)
+            assertEquals("", activity.findViewById<EditText>(R.id.headerSearch).text.toString())
+        }
+    }
+
+    @Test fun returningFromEntryRestoresSearchScrollAndNewSearchStartsAtTop() {
+        runBlocking {
+            repository.mutate { db -> db.modifyContent {
+                copy(group = group.copy(entries = group.entries + (0 until 60).map { index ->
+                    Entry(UUID.randomUUID(), fields = EntryFields.of("Title" to EntryValue.Plain("Scroll item $index")))
+                }))
+            } }
+        }
+        click(R.id.searchButton)
+        onUi { activity.findViewById<EditText>(R.id.headerSearch).setText("Scroll item") }
+        fun results() = descendants(activity.findViewById(R.id.content))
+            .filterIsInstance<androidx.recyclerview.widget.RecyclerView>().single()
+        await { (results().adapter as RowsAdapter).currentList.size == 60 }
+        onUi { WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(WindowInsetsCompat.Type.ime()) }
+        await { ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false }
+        onUi { (results().layoutManager as androidx.recyclerview.widget.LinearLayoutManager).scrollToPositionWithOffset(20, -17) }
+        await { (results().layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition() == 20 }
+        val offset = onUiValue {
+            val recycler = results()
+            val layout = recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+            val top = layout.getDecoratedTop(layout.findViewByPosition(20)!!) - recycler.paddingTop
+            recycler.findViewHolderForAdapterPosition(21)!!.itemView.performClick()
+            top
+        }
+        await { activity.findViewById<ImageButton>(R.id.editButton).visibility == View.VISIBLE }
+        click(R.id.navigateBack)
+        await {
+            val recycler = results()
+            val layout = recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+            layout.findFirstVisibleItemPosition() == 20 &&
+                layout.findViewByPosition(20)?.let { layout.getDecoratedTop(it) - recycler.paddingTop == offset } == true
+        }
+        onUi { assertEquals("Scroll item", activity.findViewById<EditText>(R.id.headerSearch).text.toString()) }
+        click(R.id.closeSearch)
+        click(R.id.searchButton)
+        onUi { activity.findViewById<EditText>(R.id.headerSearch).setText("Scroll item") }
+        await { (results().adapter as RowsAdapter).currentList.size == 60 }
+        await { (results().layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition() == 0 }
+    }
+
+    @Test fun folderScrollSurvivesEntryAndParentNavigation() {
+        runBlocking {
+            repository.mutate { db -> db.modifyContent {
+                copy(group = Kdbx.replaceGroup(group, folderId) {
+                    copy(entries = entries + (0 until 60).map { index ->
+                        Entry(UUID.randomUUID(), fields = EntryFields.of("Title" to EntryValue.Plain("Folder item $index")))
+                    })
+                })
+            } }
+        }
+        fun openFolder() {
+            await { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().any { it.text.toString() == "QA Folder" } }
+            onUi {
+                val title = descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().first { it.text.toString() == "QA Folder" }
+                ((title.parent as View).parent as View).performClick()
+            }
+            await { activity.findViewById<TextView>(R.id.header).text.toString() == "QA Folder" }
+        }
+        fun results() = descendants(activity.findViewById(R.id.content))
+            .filterIsInstance<androidx.recyclerview.widget.RecyclerView>().single()
+        openFolder()
+        await { (results().adapter as RowsAdapter).currentList.size == 61 }
+        onUi { (results().layoutManager as androidx.recyclerview.widget.LinearLayoutManager).scrollToPositionWithOffset(20, -17) }
+        await { (results().layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition() == 20 }
+        val offset = onUiValue {
+            val recycler = results()
+            val layout = recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+            val top = layout.getDecoratedTop(layout.findViewByPosition(20)!!) - recycler.paddingTop
+            recycler.findViewHolderForAdapterPosition(21)!!.itemView.performClick()
+            top
+        }
+        await { activity.findViewById<ImageButton>(R.id.editButton).visibility == View.VISIBLE }
+        click(R.id.navigateBack)
+        fun awaitRestoredScroll() {
+            await {
+                val recycler = results()
+                val layout = recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+                layout.findFirstVisibleItemPosition() == 20 &&
+                    layout.findViewByPosition(20)?.let { layout.getDecoratedTop(it) - recycler.paddingTop == offset } == true
+            }
+            onUi { assertEquals(View.GONE, activity.findViewById<View>(R.id.headerSearch).visibility) }
+        }
+        awaitRestoredScroll()
+        click(R.id.navigateBack)
+        await { (results().layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition() == 0 }
+        openFolder()
+        awaitRestoredScroll()
+    }
+
+    @Test fun typingInEditorKeepsVaultOpenUntilUserStops() {
+        openEntry()
+        click(R.id.editButton)
+        onUi {
+            editor(activity.getString(R.string.field_login)).findViewById<EditText>(R.id.fieldInput).requestFocus()
+            repository.store.preferences.edit().putInt("lockSeconds", 1).commit()
+            repository.lockTimeoutChanged()
+        }
+        repeat(5) {
+            Thread.sleep(350)
+            onUi {
+                assertNotNull(repository.database.value)
+                editor(activity.getString(R.string.field_login)).findViewById<EditText>(R.id.fieldInput).append("x")
+            }
+            instrumentation.waitForIdleSync()
+        }
+        onUi {
+            assertNotNull(repository.database.value)
+            assertEquals(View.VISIBLE, activity.findViewById<ImageButton>(R.id.saveButton).visibility)
+        }
+        await { repository.database.value == null }
+    }
+
     private fun openEntry() {
         await { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().any { it.text.toString() == "QA Folder" } }
         onUi { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().first { it.text.toString() == "QA Folder" }.parent.let { (it as View).parent as View }.performClick() }

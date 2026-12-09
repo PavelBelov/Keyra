@@ -6,8 +6,15 @@ import app.keemobile.kotpass.models.Entry
 import app.keemobile.kotpass.models.EntryValue
 import app.keemobile.kotpass.models.Group
 
-/** Search unprotected field values and native KeePass tags. */
-fun KeePassDatabase.searchUnprotected(query: String): List<Pair<Group, List<Entry>>> = findEntries { entry ->
-    entry.tags.any { it.contains(query, ignoreCase = true) } ||
-        entry.fields.values.any { value -> value is EntryValue.Plain && value.content.contains(query, ignoreCase = true) }
+private val searchWordSeparator = Regex("\\s+")
+
+/** Match every query word across unprotected field values and native KeePass tags. */
+fun KeePassDatabase.searchUnprotected(query: String): List<Pair<Group, List<Entry>>> {
+    val words = query.split(searchWordSeparator).filter(String::isNotEmpty).distinct()
+    return findEntries { entry ->
+        words.all { word ->
+            entry.tags.any { it.contains(word, ignoreCase = true) } ||
+                entry.fields.values.any { value -> value is EntryValue.Plain && value.content.contains(word, ignoreCase = true) }
+        }
+    }
 }

@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
         field?.text?.clear()
     }
     private var listAdapter: RowsAdapter? = null
+    private var saveListScroll: (() -> Unit)? = null
     private var filterRows: ((String) -> Unit)? = null
     private var updatingSearch = false
     private var addExpanded = false
@@ -170,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        window.trackUserActivity(repo::userInteraction)
         binding.searchButton.setOnClickListener { openSearch() }
         binding.menuButton.setOnClickListener { menu() }
         binding.navigateBack.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
@@ -216,8 +218,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     model.editing != null -> closeEntryEditor()
                     addExpanded -> setAddExpanded(false)
-                    model.searching -> closeSearch()
                     model.entry != null -> { model.entry = null; render() }
+                    model.searching -> closeSearch()
                     model.group != null && model.group != db.content.group.uuid -> {
                         model.group = db.getGroup { it.uuid == model.group }?.first?.uuid ?: db.content.group.uuid; render()
                     }
@@ -230,6 +232,7 @@ class MainActivity : AppCompatActivity() {
             // Clear secrets from views even while the activity is stopped.
             repo.database.collect { db ->
                 if (db == null) {
+                    model.folderScrollStates.clear()
                     model.discardEditing(); model.discardImport(); model.discardConflicts(); model.entry = null; model.query = ""; model.searching = false; model.panel = null; model.syncSourceKind = null
                     mainMenu?.dismiss(); hideKeyboard(); dialogs.toList().forEach { it.dismiss() }; dialogs.clear()
                     render()
@@ -293,7 +296,7 @@ class MainActivity : AppCompatActivity() {
             quickUnlock()
         }
     }
-    override fun onStart() { super.onStart(); repo.cancelScheduledLock(); if (repo.database.value != null) lifecycleScope.launch { repo.sync() } }
+    override fun onStart() { super.onStart(); repo.activityStarted(this); if (repo.database.value != null) lifecycleScope.launch { repo.sync() } }
     override fun onResume() {
         super.onResume()
         refreshAutofill?.invoke()
@@ -321,7 +324,7 @@ class MainActivity : AppCompatActivity() {
         entryFieldViews.forEach { it.hideValue() }
         editorFieldViews.values.forEach { it.hideValue() }
         generatorView?.hideValue()
-        if (!isChangingConfigurations) repo.scheduleLock()
+        repo.activityStopped(this, isChangingConfigurations)
     }
     override fun onDestroy() {
         autofillStatusJob?.cancel(); refreshAutofill = null
@@ -353,6 +356,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun dialog(builder: AlertDialog.Builder): AlertDialog = builder.create().also { d ->
         dialogs += d; d.setOnDismissListener { dialogs.remove(d) }; d.show(); d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.window?.trackUserActivity(repo::userInteraction)
     }
     private fun scroll(content: View) = ScrollView(this).apply {
         setPadding(0, dp(8), 0, dp(24)); clipToPadding = false; addView(content)
@@ -401,6 +405,7 @@ class MainActivity : AppCompatActivity() {
     }
     private fun render() {
         if (!::binding.isInitialized || isFinishing || isDestroyed) return
+        saveListScroll?.invoke(); saveListScroll = null
         autofillStatusJob?.cancel(); refreshAutofill = null
         journalJob?.cancel(); journalJob = null
         clearImportPassword()
@@ -498,14 +503,28 @@ class MainActivity : AppCompatActivity() {
                 db.getEntryBy { uuid == row.id }?.let { selectAutofillEntry(it) }
                 return@EntrySearchView
             }
-            hideKeyboard(); model.searching = false; model.query = ""
-            if (row.folder) model.group = row.id else model.entry = row.id
+            hideKeyboard()
+            if (row.folder) {
+                model.searching = false; model.query = ""
+                model.group = row.id
+            } else model.entry = row.id
             render()
         }, { row -> if (!autofillPicking) rowMenu(row) })
         val adapter = search.adapter
+        val searching = model.searching
+        saveListScroll = {
+            if (repo.database.value != null) {
+                if (searching && model.searching) {
+                    search.saveScrollState(model.query)?.let { model.searchScrollState = it }
+                } else if (!searching) {
+                    search.saveScrollState("")?.let { model.folderScrollStates[group.uuid] = it }
+                }
+            }
+        }
         listAdapter = adapter
         binding.content.addView(search, LinearLayout.LayoutParams(-1, 0, 1f))
         val icons = VaultIcons(db.content.meta.customIcons)
+        var restoreScroll = true
         fun filter(query: String) {
             searchJob?.cancel()
             searchJob = lifecycleScope.launch {
@@ -517,7 +536,10 @@ class MainActivity : AppCompatActivity() {
                     search.rows(db, group, query, icons, suggestions = suggested)
                 }
                 if (repo.database.value === db && listAdapter === adapter && model.query == query) {
-                    search.show(rows, query)
+                    val scrollState = if (!restoreScroll) null else if (model.searching) model.searchScrollState
+                        else model.folderScrollStates[group.uuid]
+                    search.show(rows, query, scrollState)
+                    restoreScroll = false
                 }
             }
         }
@@ -769,7 +791,7 @@ class MainActivity : AppCompatActivity() {
             ?: model.group?.takeIf { Kdbx.group(db, it) != null } ?: db.content.group.uuid
         model.discardEditing()
         model.editing = EntryDraft(original, parent)
-        model.searching = false; model.query = ""
+        if (original == null) { model.searching = false; model.query = "" }
         hideKeyboard(); render()
     }
 
@@ -851,6 +873,7 @@ class MainActivity : AppCompatActivity() {
                 popup.menu.add(0, index, index, title)
             }
         popup.setOnMenuItemClickListener { item ->
+            repo.userInteraction()
             when (item.itemId) {
                 0 -> addCustomField(draft)
                 1 -> fieldProtection(draft)
@@ -1016,6 +1039,7 @@ class MainActivity : AppCompatActivity() {
             val actions = intArrayOf(R.string.entry_history, R.string.move_entry, R.string.delete_entry)
             actions.forEachIndexed { index, title -> popup.menu.add(0, index, index, title) }
             popup.setOnMenuItemClickListener { item ->
+                repo.userInteraction()
                 when (item.itemId) {
                     0 -> history(entry)
                     1 -> move(entry.uuid, false)
@@ -1031,6 +1055,7 @@ class MainActivity : AppCompatActivity() {
         val popup = PopupMenu(this, binding.menuButton, Gravity.END)
         actions.forEachIndexed { index, title -> popup.menu.add(0, index, index, title) }
         popup.setOnMenuItemClickListener { item ->
+            repo.userInteraction()
             when (item.itemId) {
                 0 -> { model.panel = Panel.SETTINGS; render() }
                 1 -> { model.panel = Panel.DATA; render() }
@@ -1497,6 +1522,7 @@ class MainActivity : AppCompatActivity() {
             dialog(AlertDialog.Builder(this).setTitle(caption)
                 .setSingleChoiceItems(values.map(::valueText).toTypedArray(), values.indexOf(current)) { dialog, index ->
                     repo.store.preferences.edit { putInt(key, values[index]) }
+                    if (key == "lockSeconds") repo.lockTimeoutChanged()
                     row.text = settingsText(caption, valueText(values[index]))
                     dialog.dismiss()
                 }.setNegativeButton(L10n.text(this@MainActivity, R.string.ui_cancel_82), null))

@@ -12,6 +12,31 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class VaultSearchTest {
+    @Test fun matchesAllWordsAcrossFieldsAndTagsInAnyOrder() {
+        val entry = Entry(UUID.randomUUID(), fields = EntryFields.of(
+            "Title" to EntryValue.Plain("Example account"),
+            "UserName" to EntryValue.Plain("alice"),
+            "URL" to EntryValue.Plain("https://example.com"),
+            "Password" to EntryValue.Encrypted(EncryptedValue.fromString("secret"))
+        ), tags = listOf("Work"))
+        val initial = Kdbx.create(Kdbx.credentials("test"))
+        val db = Kdbx.putEntry(initial, initial.content.group.uuid, entry)
+        for (query in listOf("account example", "ALICE account", "work example.com alice", "  alice   account  ", "alice\taccount\nwork")) {
+            assertEquals(entry.uuid, db.searchUnprotected(query).single().second.single().uuid, query)
+        }
+        assertTrue(db.searchUnprotected("alice missing").isEmpty())
+        assertTrue(db.searchUnprotected("alice secret").isEmpty())
+        assertTrue(db.searchUnprotected("exampleXcom").isEmpty())
+    }
+
+    @Test fun requiresAllWordsToBelongToTheSameEntry() {
+        val first = Entry(UUID.randomUUID(), fields = EntryFields.of("Title" to EntryValue.Plain("alpha")))
+        val second = Entry(UUID.randomUUID(), fields = EntryFields.of("Title" to EntryValue.Plain("beta")))
+        val initial = Kdbx.create(Kdbx.credentials("test"))
+        val db = Kdbx.putEntry(Kdbx.putEntry(initial, initial.content.group.uuid, first), initial.content.group.uuid, second)
+        assertTrue(db.searchUnprotected("alpha beta").isEmpty())
+    }
+
     @Test fun searchesNativeTagsIgnoringCaseAndStopsMatchingRemovedTags() {
         val entry = Entry(UUID.randomUUID(), fields = EntryFields.of(
             "Title" to EntryValue.Plain("Example"),

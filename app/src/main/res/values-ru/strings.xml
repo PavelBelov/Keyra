@@ -133,7 +133,7 @@
     <string name="ui_app_theme_150">Тема приложения</string>
     <string name="ui_security_151">Безопасность</string>
     <string name="ui_clear_clipboard_seconds_152">Очистка буфера, секунд</string>
-    <string name="ui_lock_after_leaving_seconds_153">Блокировка после ухода, секунд</string>
+    <string name="ui_lock_after_leaving_seconds_153">Автоблокировка, секунд</string>
     <string name="ui_integration_154">Интеграция</string>
     <string name="ui_android_autofill_155">Автозаполнение Android</string>
     <string name="ui_quick_unlock_157">Быстрая разблокировка</string>
@@ -147,7 +147,7 @@
     <string name="ui_after_s_169">Через %1$s сек.</string>
     <string name="ui_s_170">%1$s сек.</string>
     <string name="ui_clear_clipboard_172">Очистка буфера обмена</string>
-    <string name="ui_lock_after_leaving_173">Блокировка после ухода</string>
+    <string name="ui_lock_after_leaving_173">Автоблокировка</string>
     <string name="ui_no_key_file_is_stored_175">Ключевой файл отсутствует</string>
     <string name="ui_could_not_export_the_key_file_176">Не удалось экспортировать ключевой файл</string>
     <string name="ui_trust_this_browser_177">Доверять браузеру?</string>
