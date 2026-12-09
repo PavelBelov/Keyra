@@ -2,7 +2,7 @@
 
 Keyra's own code is licensed under `GPL-3.0-or-later`; see [LICENSING.md](LICENSING.md). The components below retain their own licenses and notices.
 
-The release runtime dependency audit is in [fdroid/dependency-audit.json](fdroid/dependency-audit.json), with every selected external artifact, version, SHA-256, declared license, POM URL/hash, and inherited-license evidence. The current graph contains **67 unique external artifacts: 66 Apache-2.0 and 1 MIT**, after deduplicating identical artifact selections. This is the classpath before R8 shrinking, not a count of libraries whose code survives in the APK. See [the audit scope and findings](fdroid/LICENSE_AUDIT.md).
+The release runtime dependency audit is in [fdroid/dependency-audit.json](fdroid/dependency-audit.json), with every selected external artifact, version, SHA-256, declared license, POM URL/hash, and inherited-license evidence. The current graph contains **70 unique external artifacts: 69 Apache-2.0 and 1 MIT**, after deduplicating identical artifact selections. This is the classpath before R8 shrinking, not a count of libraries whose code survives in the APK. See [the audit scope and findings](fdroid/LICENSE_AUDIT.md).
 
 | Component                                                                                    | License / terms                                                                                                                                   |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -16,5 +16,7 @@ The release runtime dependency audit is in [fdroid/dependency-audit.json](fdroid
 | JUnit, MockWebServer                                                                         | Test dependencies only; not included in the app                                                                                                   |
 
 Kotpass source and license: [keemobile/kotpass](https://github.com/keemobile/kotpass).
+
+Passkey integration uses AndroidX Credentials 1.6.0 (Apache-2.0); it does not bundle Google Play Services. The bundled privileged-app allowlist comes from Google's public [passkey provider allowlist](https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json), retrieved December 1, 2026, with non-release certificate entries removed. It is used to verify package names and signing certificates before accepting browser/FIDO origins. Test caller identities are added only to generated assets in the isolated QA build.
 
 The APK includes Kotpass, Apache, Bouncy Castle, and database-icon license texts and notices in `assets/licenses/`. The database SVG originals are available at the pinned upstream revision linked in the icon notice; they are not stored in this repository.

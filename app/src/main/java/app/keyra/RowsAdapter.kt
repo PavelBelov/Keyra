@@ -8,7 +8,7 @@ import androidx.recyclerview.widget.RecyclerView
 import app.keyra.databinding.RowItemBinding
 import java.util.UUID
 
-data class Row(val id: UUID, val title: String, val subtitle: String, val folder: Boolean, val icon: VaultIcon)
+data class Row(val id: UUID, val title: String, val subtitle: String, val folder: Boolean, val icon: VaultIcon, val enabled: Boolean = true)
 class RowsAdapter(private val click: (Row) -> Unit, private val longClick: (Row) -> Unit) : ListAdapter<Row, RowsAdapter.Holder>(object : DiffUtil.ItemCallback<Row>() {
     override fun areItemsTheSame(old: Row, new: Row) = old.id == new.id
     override fun areContentsTheSame(old: Row, new: Row) = old == new
@@ -23,7 +23,9 @@ class RowsAdapter(private val click: (Row) -> Unit, private val longClick: (Row)
         val bitmap = row.icon.bitmap
         if (bitmap != null) holder.binding.icon.setImageBitmap(bitmap)
         else holder.binding.icon.setImageResource(row.icon.resourceId)
-        holder.binding.root.setOnClickListener { click(row) }
-        holder.binding.root.setOnLongClickListener { longClick(row); true }
+        holder.binding.root.isEnabled = row.enabled
+        holder.binding.root.alpha = if (row.enabled) 1f else 0.5f
+        holder.binding.root.setOnClickListener { if (row.enabled) click(row) }
+        holder.binding.root.setOnLongClickListener { if (row.enabled) { longClick(row); true } else false }
     }
 }

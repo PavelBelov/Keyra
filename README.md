@@ -15,6 +15,7 @@ Keyra features:
 - Offline use.
 - Password generator, search, groups, tags, and entry change history.
 - TOTP (time-based one-time passwords).
+- passkeys.
 - Compatibility with desktop password managers that support the KDBX format, such as KeePass and KeePassXC.
 
 ## Security
@@ -46,6 +47,8 @@ The app also provides automatic database locking and clears copied secrets from 
 You can optionally set Keyra as your Android autofill service. Compatible apps and browsers will then offer to fill usernames and passwords using entries from your database. For websites, entries are matched by the address saved in the entry; for apps, you can configure the corresponding associations.
 
 If the database is locked, you will need to unlock it before filling. Autofill support depends on the particular app, browser, and login form. In Chrome, you may also need to allow a third-party autofill service in the browser settings.
+
+On Android 14 and later, Keyra can also act as a passkey provider. In Keyra settings, open Integration → Passkeys and enable Keyra in the system credential provider list. Select Keyra when creating a passkey or signing in.
 
 ## Synchronization
 

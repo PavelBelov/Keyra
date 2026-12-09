@@ -1,0 +1,25 @@
+<resources>
+    <string name="passkey_choose_entry">Enregistrer la clé d’accès dans une entrée</string>
+    <string name="passkey_search_entries">Rechercher des entrées</string>
+    <string name="passkey_new_entry">Nouvelle entrée</string>
+    <string name="passkey_clear_search">Effacer la recherche</string>
+    <string name="passkey_no_entries">Aucune entrée correspondante. Modifiez la recherche ou appuyez sur + pour créer une entrée.</string>
+    <string name="passkey_entry_occupied">Cette entrée contient déjà une clé d’accès.</string>
+    <string name="passkey_use_password">Utiliser le mot de passe principal</string>
+    <string name="passkey_save_to_entry">Enregistrer dans : %1$s</string>
+    <string name="passkey_save_editor_changes">La clé d’accès et les modifications actuelles de l’entrée seront enregistrées ensemble.</string>
+    <string name="passkey_diagnostic">Diagnostic des clés d’accès</string>
+    <string name="passkey_error_reference">Erreur %1$s. Consultez le journal de Keyra pour plus de détails.</string>
+    <string name="passkey_save_in_vault">Enregistrer la clé d’accès dans Keyra</string>
+    <string name="passkey_unlock">Déverrouiller Keyra</string>
+    <string name="passkey_unlock_failed">Impossible de déverrouiller la base de données.</string>
+    <string name="passkey_create">Créer une clé d’accès</string>
+    <string name="passkey_confirm">Confirmez l’accès à la clé</string>
+    <string name="passkey_operation_failed">Impossible de terminer la demande. Vérifiez la base de données, l’accès de l’application ou du navigateur et les algorithmes pris en charge.</string>
+    <string name="passkey_settings">Clés d’accès</string>
+    <string name="passkey_settings_description">Sélectionnez Keyra comme fournisseur d’identifiants dans les paramètres Android. Android 14 ou une version ultérieure est requis.</string>
+    <string name="passkey_scan_prompt">Scannez le code QR</string>
+    <string name="passkey_scan_invalid">Ce code QR FIDO n’est pas pris en charge.</string>
+    <string name="passkey_camera_permission">Autorisez la caméra pour scanner un code QR FIDO.</string>
+    <string name="passkey_qr_unavailable">Aucun service FIDO système de confiance disponible. Un service FIDO Android compatible est requis.</string>
+</resources>

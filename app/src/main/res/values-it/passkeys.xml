@@ -1,0 +1,25 @@
+<resources>
+    <string name="passkey_choose_entry">Salva la passkey in una voce</string>
+    <string name="passkey_search_entries">Cerca voci</string>
+    <string name="passkey_new_entry">Nuova voce</string>
+    <string name="passkey_clear_search">Cancella ricerca</string>
+    <string name="passkey_no_entries">Nessuna voce corrispondente. Modifica la ricerca o tocca + per creare una voce.</string>
+    <string name="passkey_entry_occupied">Questa voce contiene già una passkey.</string>
+    <string name="passkey_use_password">Usa password principale</string>
+    <string name="passkey_save_to_entry">Salva in: %1$s</string>
+    <string name="passkey_save_editor_changes">La passkey e le modifiche attuali della voce verranno salvate insieme.</string>
+    <string name="passkey_diagnostic">Diagnostica delle passkey</string>
+    <string name="passkey_error_reference">Errore %1$s. I dettagli sono nel registro di Keyra.</string>
+    <string name="passkey_save_in_vault">Salva la passkey in Keyra</string>
+    <string name="passkey_unlock">Sblocca Keyra</string>
+    <string name="passkey_unlock_failed">Impossibile sbloccare il database.</string>
+    <string name="passkey_create">Crea una passkey</string>
+    <string name="passkey_confirm">Conferma l’accesso alla passkey</string>
+    <string name="passkey_operation_failed">Impossibile completare la richiesta. Controlla il database, l’accesso dell’app o del browser e gli algoritmi supportati.</string>
+    <string name="passkey_settings">Passkey</string>
+    <string name="passkey_settings_description">Seleziona Keyra come fornitore di credenziali nelle impostazioni Android. È necessario Android 14 o successivo.</string>
+    <string name="passkey_scan_prompt">Inquadra il codice QR</string>
+    <string name="passkey_scan_invalid">Questo codice QR FIDO non è supportato.</string>
+    <string name="passkey_camera_permission">Consenti l’accesso alla fotocamera per scansionare un codice QR FIDO.</string>
+    <string name="passkey_qr_unavailable">Nessun servizio FIDO di sistema attendibile disponibile. È necessario un servizio FIDO Android compatibile.</string>
+</resources>

@@ -19,6 +19,7 @@ import app.keyra.MainActivity
 import app.keyra.R
 import app.keyra.VaultIcon
 import app.keyra.VaultIcons
+import app.keyra.core.Passkey
 
 internal object AutofillResponses {
     fun websiteUrl(target: FillTarget): String? = runCatching {
@@ -32,7 +33,8 @@ internal object AutofillResponses {
         target.domain != null && preferences.getString("browser.${target.packageName}", null) == target.certificate
 
     fun candidates(database: KeePassDatabase, target: FillTarget, requireTrusted: Boolean = true): List<Entry> = database.findEntries { entry ->
-        if (target.domain != null) runCatching {
+        if (Passkey.from(entry) != null && entry.fields.password?.content.isNullOrEmpty()) false
+        else if (target.domain != null) runCatching {
             val uri = entry.fields.url?.content.orEmpty().toUri()
             uri.scheme?.lowercase(java.util.Locale.ROOT) in setOf("http", "https") &&
                 uri.host?.equals(target.domain, true) == true

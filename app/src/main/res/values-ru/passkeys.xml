@@ -1,0 +1,25 @@
+<resources>
+    <string name="passkey_choose_entry">Сохранить ключ доступа в карточку</string>
+    <string name="passkey_search_entries">Поиск карточек</string>
+    <string name="passkey_new_entry">Новая карточка</string>
+    <string name="passkey_clear_search">Очистить поиск</string>
+    <string name="passkey_no_entries">Карточки не найдены. Измените запрос или нажмите +, чтобы создать карточку.</string>
+    <string name="passkey_entry_occupied">В этой карточке уже есть ключ доступа.</string>
+    <string name="passkey_use_password">Использовать мастер-пароль</string>
+    <string name="passkey_save_to_entry">Сохранить в карточку: %1$s</string>
+    <string name="passkey_save_editor_changes">Ключ доступа и текущие изменения карточки будут сохранены вместе.</string>
+    <string name="passkey_diagnostic">Диагностика ключа доступа</string>
+    <string name="passkey_error_reference">Ошибка %1$s. Подробности — в журнале Keyra.</string>
+    <string name="passkey_save_in_vault">Сохранить ключ доступа в Keyra</string>
+    <string name="passkey_unlock">Разблокировать Keyra</string>
+    <string name="passkey_unlock_failed">Не удалось разблокировать базу.</string>
+    <string name="passkey_create">Создать ключ доступа</string>
+    <string name="passkey_confirm">Подтвердите доступ к ключу</string>
+    <string name="passkey_operation_failed">Не удалось выполнить запрос ключа доступа. Проверьте базу, доступ приложения или браузера и поддержку алгоритмов.</string>
+    <string name="passkey_settings">Ключи доступа</string>
+    <string name="passkey_settings_description">Выберите Keyra поставщиком учётных данных в настройках Android. Для ключей доступа нужен Android 14 или новее.</string>
+    <string name="passkey_scan_prompt">Отсканируйте QR код</string>
+    <string name="passkey_scan_invalid">Это не поддерживаемый FIDO QR-код.</string>
+    <string name="passkey_camera_permission">Разрешите доступ к камере для сканирования FIDO QR-кода.</string>
+    <string name="passkey_qr_unavailable">Доверенный системный обработчик FIDO недоступен. Для входа с другого устройства нужна совместимая служба FIDO Android.</string>
+</resources>

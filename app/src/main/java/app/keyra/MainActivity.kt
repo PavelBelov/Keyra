@@ -21,14 +21,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager.Authenticators.*
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import app.keemobile.kotpass.database.*
 import app.keemobile.kotpass.database.modifiers.*
 import app.keemobile.kotpass.models.*
@@ -63,14 +60,14 @@ class MainActivity : AppCompatActivity() {
     private var updatingSearch = false
     private var addExpanded = false
     private var mainMenu: PopupMenu? = null
-    private var totpScanner: TotpScannerDialog? = null
-    private var pendingTotpDraft: EntryDraft? = null
+    private var qrScanner: QrScannerDialog? = null
+    private var pendingQrScan: Pair<EntryDraft, Boolean>? = null
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val draft = pendingTotpDraft
-        pendingTotpDraft = null
-        if (draft != null && model.editing === draft && repo.database.value != null) {
-            if (granted) showTotpScanner(draft)
-            else Toast.makeText(this, R.string.totp_camera_permission, Toast.LENGTH_LONG).show()
+        val (draft, passkey) = pendingQrScan ?: return@registerForActivityResult
+        pendingQrScan = null
+        if (model.editing === draft && repo.database.value != null) {
+            if (granted) showQrScanner(draft, passkey)
+            else Toast.makeText(this, if (passkey) R.string.passkey_camera_permission else R.string.totp_camera_permission, Toast.LENGTH_LONG).show()
         }
     }
     private var lastRootBackAt = -1L
@@ -173,8 +170,6 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.searchButton.setOnClickListener { openSearch() }
-        binding.closeSearch.setOnClickListener { closeSearch() }
-        binding.clearSearch.setOnClickListener { binding.headerSearch.text.clear() }
         binding.menuButton.setOnClickListener { menu() }
         binding.navigateBack.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.saveButton.setOnClickListener {
@@ -188,20 +183,14 @@ class MainActivity : AppCompatActivity() {
                 editEntry(entry)
             }
         }
-        binding.headerSearch.doAfterTextChanged {
-            if (!updatingSearch && model.searching) { model.query = it.toString(); filterRows?.invoke(model.query) }
-        }
-        binding.headerSearch.setOnEditorActionListener { _, action, _ ->
-            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) { hideKeyboard(); true } else false
+        EntrySearchView.bindSearchControls(binding, close = { closeSearch() }) { query ->
+            if (!updatingSearch && model.searching) { model.query = query; filterRows?.invoke(model.query) }
         }
         binding.addButton.setOnClickListener { setAddExpanded(!addExpanded) }
         binding.addDismiss.setOnClickListener { setAddExpanded(false) }
         binding.addEntry.setOnClickListener { setAddExpanded(false); hideKeyboard(); editEntry(null) }
         binding.addGroup.setOnClickListener { setAddExpanded(false); hideKeyboard(); editGroup(null) }
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
-        }
+        EntrySearchView.applyWindowInsets(binding.root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val db = repo.database.value
@@ -278,6 +267,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                openSavedPasskeyEntry()
+                awaitCancellation()
+            }
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             startupPermissionPending = true
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -302,9 +297,22 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshAutofill?.invoke()
     }
+    private fun openSavedPasskeyEntry() {
+        val db = repo.database.value ?: return
+        val saved = app.keyra.passkeys.PasskeySavedEntry.take(db.content.group.uuid) ?: return
+        val entry = db.getEntry { it.uuid == saved.entry } ?: return
+        if (model.editing?.id != saved.entry) return
+        model.discardEditing()
+        model.panel = null
+        model.searching = false
+        model.query = ""
+        model.group = entry.first.uuid
+        model.entry = entry.second.uuid
+        editEntry(entry.second)
+    }
     override fun onStop() {
         super.onStop()
-        totpScanner?.dismiss()
+        qrScanner?.dismiss()
         clearExitConfirmation()
         importPassword?.maskPasswordInput()
         clearSyncSecrets(dispose = false)
@@ -484,58 +492,31 @@ class MainActivity : AppCompatActivity() {
         refreshConflictWarning?.invoke()
         val group = model.group?.let { Kdbx.group(db, it) } ?: db.content.group
         model.group = group.uuid
-        val recycler = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity); setHasFixedSize(false)
-            setPadding(0, dp(8), 0, dp(104)); clipToPadding = false
-        }
-        val adapter = RowsAdapter({ row ->
+        val search = EntrySearchView(this, { row ->
             if (autofillPicking && !row.folder) {
                 db.getEntryBy { uuid == row.id }?.let { selectAutofillEntry(it) }
-                return@RowsAdapter
+                return@EntrySearchView
             }
             hideKeyboard(); model.searching = false; model.query = ""
             if (row.folder) model.group = row.id else model.entry = row.id
             render()
         }, { row -> if (!autofillPicking) rowMenu(row) })
-        listAdapter = adapter; recycler.adapter = adapter
-        val emptyTitle = TextView(this).apply {
-            textSize = 20f; gravity = Gravity.CENTER
-            setTextColor(getColor(R.color.settings_text))
-        }
-        val emptyHint = TextView(this).apply {
-            textSize = 15f; gravity = Gravity.CENTER
-            setTextColor(getColor(R.color.settings_secondary))
-            setPadding(0, dp(12), 0, 0)
-        }
-        val empty = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(104)); visibility = View.GONE
-            addView(emptyTitle); addView(emptyHint)
-        }
-        binding.content.addView(FrameLayout(this).apply {
-            addView(recycler, FrameLayout.LayoutParams(-1, -1))
-            addView(empty, FrameLayout.LayoutParams(-1, -1))
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val adapter = search.adapter
+        listAdapter = adapter
+        binding.content.addView(search, LinearLayout.LayoutParams(-1, 0, 1f))
         val icons = VaultIcons(db.content.meta.customIcons)
         fun filter(query: String) {
             searchJob?.cancel()
             searchJob = lifecycleScope.launch {
                 delay(120)
                 val rows = withContext(Dispatchers.Default) {
-                    if (query.isBlank()) {
-                        val suggested = if (fillTarget != null && group.uuid == db.content.group.uuid)
-                            AutofillResponses.candidates(db, fillTarget, requireTrusted = false).map { entryRow(it, icons) }
-                        else emptyList()
-                        (suggested + group.groups.map { Row(it.uuid, it.name, L10n.text(this@MainActivity, R.string.ui_folders_entries_59, it.groups.size, it.entries.size), true, icons.resolve(it)) } + group.entries.map { entryRow(it, icons) }).distinctBy { it.id }
-                    }
-                    else db.searchUnprotected(query)
-                        .flatMap { (g, entries) -> entries.map { entryRow(it, icons).copy(subtitle = "${g.name} · ${it.fields.userName?.content.orEmpty()}") } }
+                    val suggested = if (query.isBlank() && fillTarget != null && group.uuid == db.content.group.uuid)
+                        AutofillResponses.candidates(db, fillTarget, requireTrusted = false)
+                    else emptyList()
+                    search.rows(db, group, query, icons, suggestions = suggested)
                 }
                 if (repo.database.value === db && listAdapter === adapter && model.query == query) {
-                    adapter.submitList(rows)
-                    emptyTitle.text = L10n.text(this@MainActivity, if (query.isBlank()) R.string.vault_empty else R.string.search_empty)
-                    emptyHint.text = L10n.text(this@MainActivity, if (query.isBlank()) R.string.vault_empty_hint else R.string.search_empty_hint)
-                    empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+                    search.show(rows, query)
                 }
             }
         }
@@ -544,19 +525,11 @@ class MainActivity : AppCompatActivity() {
     }
     private fun showLogin() {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(dp(8), dp(24), dp(8), dp(24))
-        }
-        val password = field(L10n.text(this@MainActivity, R.string.field_password), secret = true).apply {
-            isSingleLine = true
-            maskPasswordInput()
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        }
+        val body = vaultAuthBody(R.string.ui_unlock_61)
+        val password = vaultPasswordInput()
         loginPassword = password
-        addBrandIntro(body, R.string.ui_unlock_61)
         body.addView(password.withPasswordVisibilityToggle(), LinearLayout.LayoutParams(-1, -2))
-        val login = button(L10n.text(this@MainActivity, R.string.ui_unlock_61)) { }
+        val login = body.addVaultAction(L10n.text(this, R.string.ui_unlock_61))
         val fingerprint = ImageButton(this).apply {
             setImageResource(R.drawable.ic_fingerprint)
             imageTintList = password.textColors
@@ -588,17 +561,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        login.apply {
-            setOnClickListener { submit() }
-            backgroundTintList = null; setBackgroundResource(R.drawable.bg_create_database)
-            setTextColor(getColor(R.color.on_accent)); textSize = 16f
-        }
-        body.addView(login, LinearLayout.LayoutParams(-1, dp(64)).apply { topMargin = dp(24) })
+        login.setOnClickListener { submit() }
         body.addView(fingerprint, LinearLayout.LayoutParams(dp(72), dp(72)).apply { topMargin = dp(24) })
-        password.setOnEditorActionListener { _, action, _ ->
-            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_GO) { submit(); true } else false
-        }
-        binding.content.addView(ScrollView(this).apply { isFillViewport = true; addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        password.onPasswordSubmit(::submit)
+        binding.content.addVaultAuthBody(body)
     }
 
     private fun showWelcome() {
@@ -747,14 +713,13 @@ class MainActivity : AppCompatActivity() {
         binding.addButton.rotation = if (expanded) 45f else 0f
         binding.addButton.setContentDescription(getString(if (expanded) R.string.close_add else R.string.add))
     }
-    private fun entryRow(e: Entry, icons: VaultIcons) = Row(e.uuid, e.fields.title?.content.orEmpty().ifBlank { L10n.text(this@MainActivity, R.string.untitled_entry) }, e.fields.userName?.content.orEmpty(), false, icons.resolve(e))
     private fun showEntry(entry: Entry) {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val fieldOrder = listOf("UserName", "Password", Totp.FIELD, "URL", "Notes")
         orderedFields(entry.fields).sortedBy { (name, _) ->
             fieldOrder.indexOf(name).takeIf { it >= 0 } ?: fieldOrder.size
         }.filterNot {
-            it.second.isEmpty() || it.first in setOf(ApplicationBinding.SIGNATURE, "Android Signature")
+            it.second.isEmpty() || Passkey.isField(it.first) || it.first in setOf(ApplicationBinding.SIGNATURE, "Android Signature")
         }.forEach { (name, value) ->
             if (name == Totp.FIELD) {
                 body.addView(TotpFieldView(this, Totp.parse(value.content), ::copySecret), LinearLayout.LayoutParams(-1, -2))
@@ -880,7 +845,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showEditorMenu(draft: EntryDraft) {
         val popup = PopupMenu(this, binding.menuButton, Gravity.END)
-        intArrayOf(R.string.add_custom_field, R.string.field_protection, R.string.remove_custom_field, R.string.totp_label).forEachIndexed { index, title ->
+        (listOf(R.string.add_custom_field, R.string.field_protection, R.string.remove_custom_field, R.string.totp_label) +
+            if (Build.VERSION.SDK_INT >= 34) listOf(R.string.passkey_label) else emptyList()).forEachIndexed { index, title ->
             popup.menu.add(0, index, index, title)
         }
         popup.setOnMenuItemClickListener { item ->
@@ -888,36 +854,47 @@ class MainActivity : AppCompatActivity() {
                 0 -> addCustomField(draft)
                 1 -> fieldProtection(draft)
                 2 -> removeCustomField(draft)
-                3 -> scanTotp(draft)
+                3 -> scanQr(draft)
+                4 -> scanQr(draft, passkey = true)
             }
             true
         }
         mainMenu = popup; popup.show()
     }
 
-    private fun scanTotp(draft: EntryDraft) {
+    private fun scanQr(draft: EntryDraft, passkey: Boolean = false) {
         if (model.editing !== draft || model.saving.value || repo.database.value == null) return
         hideKeyboard()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            showTotpScanner(draft)
+            showQrScanner(draft, passkey)
         } else {
-            pendingTotpDraft = draft
+            pendingQrScan = draft to passkey
             cameraPermission.launch(Manifest.permission.CAMERA)
         }
     }
 
-    private fun showTotpScanner(draft: EntryDraft) {
+    private fun showQrScanner(draft: EntryDraft, passkey: Boolean = false) {
         if (model.editing !== draft || model.saving.value || repo.database.value == null || isFinishing || isDestroyed) return
-        totpScanner?.dismiss()
-        val scanner = TotpScannerDialog(this) { uri ->
+        qrScanner?.dismiss()
+        val scanner = QrScannerDialog(this, { uri ->
             if (model.editing !== draft || repo.database.value == null || model.saving.value) false
+            else if (passkey) {
+                if (!app.keyra.passkeys.FidoQr.valid(uri)) false
+                else {
+                    if (app.keyra.passkeys.PasskeyEntryTarget.containsPasskey(draft.values)) toast(getString(R.string.passkey_entry_occupied))
+                    else if (!app.keyra.passkeys.FidoQr.launch(this, uri, draft)) toast(getString(R.string.passkey_qr_unavailable))
+                    true
+                }
+            }
             else if (draft.importTotp(uri)) { render(); true } else false
-        }
-        totpScanner = scanner
+        }, title = if (passkey) R.string.passkey_label else R.string.totp_label,
+            prompt = if (passkey) R.string.passkey_scan_prompt else R.string.totp_scan_prompt,
+            invalid = if (passkey) R.string.passkey_scan_invalid else R.string.totp_scan_invalid)
+        qrScanner = scanner
         dialogs += scanner
         scanner.setOnDismissListener {
             dialogs.remove(scanner)
-            if (totpScanner === scanner) totpScanner = null
+            if (qrScanner === scanner) qrScanner = null
         }
         scanner.show()
     }
@@ -1018,7 +995,7 @@ class MainActivity : AppCompatActivity() {
     private fun history(entry: Entry) {
         dialog(AlertDialog.Builder(this).setTitle(L10n.text(this@MainActivity, R.string.ui_entry_history_99)).setItems(entry.history.map { it.times?.lastModificationTime?.toString() ?: L10n.text(this@MainActivity, R.string.ui_no_date_100) }.toTypedArray()) { _, index ->
             val old = entry.history[index]
-            val body = column(); old.fields.forEach { (name, value) ->
+            val body = column(); old.fields.filterKeys { !Passkey.isField(it) }.forEach { (name, value) ->
                 body.addView(label("${fieldLabel(this, name)}: ${if (value is EntryValue.Encrypted || name == "Password") getString(R.string.hidden_value) else value.content}"))
                 if (value is EntryValue.Encrypted || name == "Password") body.addView(button(L10n.text(this@MainActivity, R.string.ui_copy_101, fieldLabel(this, name))) { copySecret(value.content) })
             }
@@ -1429,6 +1406,10 @@ class MainActivity : AppCompatActivity() {
                 preference(this, L10n.text(this@MainActivity, R.string.ui_lock_after_leaving_seconds_153), "lockSeconds", intArrayOf(0, 15, 60, 300), 60)
             }
             group(L10n.text(this@MainActivity, R.string.ui_integration_154)).apply {
+                if (Build.VERSION.SDK_INT >= 34) addView(settingsAction(getString(R.string.passkey_settings), getString(R.string.passkey_settings_description)) {
+                    runCatching { androidx.credentials.CredentialManager.create(this@MainActivity).createSettingsPendingIntent().send() }
+                        .onFailure { toast(getString(R.string.autofill_settings_unavailable)) }
+                })
                 val androidAutofill = settingsAction(L10n.text(this@MainActivity, R.string.ui_android_autofill_155), "") {
                     try { startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, "package:$packageName".toUri())) }
                     catch (_: ActivityNotFoundException) { toast(L10n.text(this@MainActivity, R.string.autofill_settings_unavailable)) }

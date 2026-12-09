@@ -55,6 +55,10 @@ internal class ConflictPreview(
         val location = info(R.string.merge_location, protectedValue(reference(parent, otherParent, external)))
         if (issue.reason == "ENTRY_FIELD" && element is Entry) {
             val name = requireNotNull(issue.fieldName)
+            if (Passkey.isField(name)) {
+                val passkey = Passkey.from(element)
+                return listOf(PreviewField(Passkey.KEY, "Passkey", protectedValue(passkey?.let { "${it.username} — ${it.rpId}" } ?: text(R.string.merge_field_absent))))
+            }
             val stamp = EntryFieldClocks.lastChange(element, name, baseObjects[issue.objectId]?.value as? Entry)
             return listOf(field(name, element.fields[name]),
                 info(R.string.merge_field_changed_at, EntryValue.Plain(stamp?.let(::date) ?: text(R.string.merge_field_time_unknown))))
@@ -84,6 +88,7 @@ internal class ConflictPreview(
 
     private fun entryFields(element: Entry, otherEntry: Entry?, issue: MergeIssue, location: PreviewField): List<PreviewField> =
         orderedFields(element.fields + otherEntry?.fields.orEmpty(), includeTitle = true)
+            .filterNot { Passkey.isField(it.first) }
             .map { (name, _) -> field(name, element.fields[name]) } + listOf(
             info(R.string.ui_tags_2, EntryValue.Plain(element.tags.joinToString(", "))),
             info(R.string.merge_attachments, protectedValue(element.binaries.joinToString("\n") { "${it.name} (${it.hash.hex()})" })),

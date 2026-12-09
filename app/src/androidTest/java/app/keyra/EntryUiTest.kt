@@ -1,5 +1,7 @@
 package app.keyra
 
+import app.keemobile.kotpass.database.getEntry
+
 import android.app.Instrumentation
 import android.content.ClipboardManager
 import android.content.Context
@@ -24,6 +26,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.lifecycle.lifecycleScope
 import app.keemobile.kotpass.cryptography.EncryptedValue
 import app.keemobile.kotpass.database.KeePassDatabase
 import app.keemobile.kotpass.database.getEntryBy
@@ -35,10 +38,18 @@ import app.keemobile.kotpass.models.EntryValue
 import app.keemobile.kotpass.models.Group
 import app.keyra.core.Kdbx
 import app.keyra.core.Totp
+import app.keyra.core.Passkey
+import app.keyra.core.WebAuthn
+import app.keyra.passkeys.assertBrowserRegistration
+import app.keyra.passkeys.PasskeyProviderActivity
+import app.keyra.passkeys.PasskeyProviderService
+import app.keyra.passkeys.PasskeySelections
+import app.keyra.passkeys.PasskeyEditorRequests
 import app.keyra.autofill.FillRequests
 import app.keyra.autofill.FillTarget
 import app.keyra.autofill.packageCertificate
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -154,6 +165,367 @@ class EntryUiTest {
         clickPopupText(activity.getString(R.string.ui_cancel_82), optional = true)
     }
 
+    @Test fun passkeyFieldsAreHiddenInViewerAndVisibleInEditor() {
+        val fields = Passkey.fields("alice", "example.org", byteArrayOf(1), byteArrayOf(2), WebAuthn.generate(-7).private)
+        runBlocking {
+            repository.mutate { db ->
+                val entry = db.getEntryBy { uuid == entryId }!!
+                Kdbx.putEntry(db, folderId, Kdbx.edit(entry, entry.fields + fields))
+            }
+        }
+        openEntry()
+        onUi {
+            val labels = descendants(activity.findViewById(R.id.content)).filterIsInstance<EntryFieldView>()
+                .map { it.findViewById<TextView>(R.id.fieldLabel).text.toString() }
+            assertFalse(labels.any { Passkey.isField(it) })
+        }
+        click(R.id.editButton)
+        onUi {
+            fields.forEach { (name, value) ->
+                val input = editor(name).findViewById<EditText>(R.id.fieldInput)
+                assertEquals(value.content, input.text.toString())
+                assertEquals(value is EntryValue.Encrypted, input.transformationMethod != null)
+            }
+        }
+    }
+
+    private fun startSyntheticPasskeyCreation(requireVerification: Boolean = false, delegatedClientData: Boolean = false): PasskeyProviderActivity {
+        @Suppress("DEPRECATION")
+        val signing = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo!!
+        val options = """{"challenge":"MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE","rp":{"id":"example.org","name":"Example"},"user":{"id":"YWxpY2U","name":"alice","displayName":"Alice"},"pubKeyCredParams":[{"type":"public-key","alg":-7}],"attestation":"none","authenticatorSelection":{"userVerification":"${if (requireVerification) "required" else "preferred"}"}}"""
+        val request = androidx.credentials.CreatePublicKeyCredentialRequest(options, origin = "https://example.org",
+            clientDataHash = if (delegatedClientData) WebAuthn.sha256("delegated registration".toByteArray()) else null)
+        val framework = android.service.credentials.CreateCredentialRequest(
+            android.service.credentials.CallingAppInfo(context.packageName, signing, "https://example.org"),
+            androidx.credentials.PublicKeyCredential.TYPE_PUBLIC_KEY_CREDENTIAL, request.credentialData)
+        val monitor = instrumentation.addMonitor(PasskeyProviderActivity::class.java.name, null, false)
+        try {
+            onUi { PasskeySelections.intent(context).send(context, 0, Intent().putExtra(
+                android.service.credentials.CredentialProviderService.EXTRA_CREATE_CREDENTIAL_REQUEST, framework)) }
+            return (instrumentation.waitForMonitorWithTimeout(monitor, 8000) as? PasskeyProviderActivity)
+                ?: error("Passkey destination picker did not open")
+        } finally { instrumentation.removeMonitor(monitor) }
+    }
+
+    private fun verifySyntheticPasskeyUser(provider: PasskeyProviderActivity) {
+        // Only this test process and its synthetic QA vault bypass the physical biometric prompt.
+        onUi {
+            PasskeyProviderActivity::class.java.getDeclaredMethod("verificationSucceeded").apply { isAccessible = true }.invoke(provider)
+            (PasskeyProviderActivity::class.java.getDeclaredField("biometric").apply { isAccessible = true }.get(provider) as? androidx.biometric.BiometricPrompt)?.cancelAuthentication()
+        }
+    }
+
+    @Test fun passkeyExternalPickerFiltersEntriesAndAttachesWithoutChangingPassword() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        val provider = startSyntheticPasskeyCreation()
+        verifySyntheticPasskeyUser(provider)
+        await { provider.hasWindowFocus() && provider.findViewById<EditText>(R.id.headerSearch)?.height?.let { it > 0 } == true }
+        val searchBounds = onUiValue {
+            val search = provider.findViewById<EditText>(R.id.headerSearch)
+            val location = IntArray(2).also(search::getLocationOnScreen)
+            val safe = androidx.core.view.ViewCompat.getRootWindowInsets(provider.window.decorView)!!.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            assertTrue("Search overlaps status bar/camera: y=${location[1]}, safeTop=${safe.top}", location[1] >= safe.top)
+            search.clearFocus()
+            provider.findViewById<View>(R.id.root).apply { isFocusableInTouchMode = true; requestFocus() }
+            android.graphics.Rect(location[0], location[1], location[0] + search.width, location[1] + search.height)
+        }
+        val touchTime = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(touchTime, android.os.SystemClock.uptimeMillis(), action,
+                searchBounds.centerX().toFloat(), searchBounds.centerY().toFloat(), 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { instrumentation.uiAutomation.injectInputEvent(event, true) } finally { event.recycle() }
+        }
+        await { provider.findViewById<EditText>(R.id.headerSearch).hasFocus() }
+        onUi {
+            val search = descendants(provider.window.decorView).filterIsInstance<EditText>().single()
+            assertEquals("example.org", search.text.toString())
+            search.setText("example.test")
+        }
+        await {
+            val recycler = descendants(provider.window.decorView).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().single()
+            val adapter = recycler.adapter as RowsAdapter
+            val position = adapter.currentList.indexOfFirst { it.id == entryId }
+            position >= 0 && recycler.findViewHolderForAdapterPosition(position) != null
+        }
+        onUi {
+            val recycler = descendants(provider.window.decorView).filterIsInstance<androidx.recyclerview.widget.RecyclerView>().single()
+            recycler.findViewHolderForAdapterPosition((recycler.adapter as RowsAdapter).currentList.indexOfFirst { it.id == entryId })!!.itemView.performClick()
+        }
+        awaitLong { Kdbx.entries(repository.database.value!!).any { it.uuid == entryId && Passkey.from(it) != null } }
+        val saved = Kdbx.entries(repository.database.value!!).single { it.uuid == entryId }
+        assertEquals(1, Kdbx.entries(repository.database.value!!).size)
+        assertEquals(password, saved.fields.password!!.content)
+        assertEquals("custom-value", saved.fields["Custom first"]!!.content)
+        assertEquals("qa-user", saved.fields["UserName"]!!.content)
+    }
+
+    @Test fun passkeyExternalPlusCreatesAtRootAndReturnsWithoutOpeningEntry() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        val provider = startSyntheticPasskeyCreation()
+        verifySyntheticPasskeyUser(provider)
+        onUi { descendants(provider.window.decorView).filterIsInstance<ImageButton>().single {
+            it.contentDescription == provider.getString(R.string.passkey_new_entry)
+        }.performClick() }
+        awaitLong { Kdbx.entries(repository.database.value!!).size == 2 }
+        val saved = Kdbx.entries(repository.database.value!!).single { Passkey.from(it) != null }
+        assertEquals("https://example.org", saved.fields["URL"]!!.content)
+        assertEquals(repository.database.value!!.content.group.uuid, repository.database.value!!.getEntry { it.uuid == saved.uuid }!!.first.uuid)
+        await { provider.isFinishing || provider.isDestroyed }
+        assertNotEquals(saved.uuid, onUiValue { androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].entry })
+    }
+
+    @Test fun passkeyEditorScanSavesDraftInPlaceAndRefreshesEditor() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        openEntry(); click(R.id.editButton)
+        onUi {
+            val draft = androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].editing!!
+            draft.update("Title", "Edited with passkey")
+            PasskeyEditorRequests.arm(repository, draft, context.packageName)
+        }
+        val provider = startSyntheticPasskeyCreation()
+        onUi { assertFalse(PasskeyProviderActivity::class.java.getDeclaredField("authenticating").apply { isAccessible = true }.getBoolean(provider)) }
+        awaitLong { Kdbx.entries(repository.database.value!!).any { it.uuid == entryId && Passkey.from(it) != null } }
+        assertEquals(1, Kdbx.entries(repository.database.value!!).size)
+        await { androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].editing?.values?.containsKey(Passkey.KEY) == true }
+        assertEquals("Edited with passkey", Kdbx.entries(repository.database.value!!).single().fields.title!!.content)
+        click(R.id.saveButton)
+        await { activity.findViewById<ImageButton>(R.id.editButton).visibility == View.VISIBLE }
+        assertNotNull(Passkey.from(Kdbx.entries(repository.database.value!!).single()))
+    }
+
+    @Test fun passkeyEditorRequiredVerificationWaitsForAuthentication() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        openEntry(); click(R.id.editButton)
+        onUi { PasskeyEditorRequests.arm(repository, androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].editing!!, context.packageName) }
+        val provider = startSyntheticPasskeyCreation(requireVerification = true)
+        assertNull(Passkey.from(Kdbx.entries(repository.database.value!!).single()))
+        onUi { assertTrue(PasskeyProviderActivity::class.java.getDeclaredField("creationNeedsVerification").apply { isAccessible = true }.getBoolean(provider)) }
+        verifySyntheticPasskeyUser(provider)
+        awaitLong { Passkey.from(Kdbx.entries(repository.database.value!!).single()) != null }
+    }
+
+    @Test fun passkeyEditorDelegatedRequestVerifiesPreferredAndShowsOnlyProgressWhileSaving() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        openEntry(); click(R.id.editButton)
+        onUi { PasskeyEditorRequests.arm(repository, androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].editing!!, context.packageName) }
+        val provider = startSyntheticPasskeyCreation(delegatedClientData = true)
+        assertNull(Passkey.from(Kdbx.entries(repository.database.value!!).single()))
+        onUi { assertTrue(PasskeyProviderActivity::class.java.getDeclaredField("creationNeedsVerification").apply { isAccessible = true }.getBoolean(provider)) }
+        verifySyntheticPasskeyUser(provider)
+        onUi {
+            assertTrue(descendants(provider.window.decorView).filterIsInstance<android.widget.ProgressBar>().any { it.isIndeterminate })
+            assertFalse(descendants(provider.window.decorView).filterIsInstance<TextView>().any { it.text == provider.getString(R.string.passkey_create) })
+        }
+        awaitLong { Passkey.from(Kdbx.entries(repository.database.value!!).single()) != null }
+        assertEquals(entryId, Kdbx.entries(repository.database.value!!).single().uuid)
+    }
+
+    @Test fun passkeyPasswordReauthenticationRejectsWrongPasswordInAlreadyUnlockedVault() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        val provider = startSyntheticPasskeyCreation()
+        val snapshot = repository.database.value
+        onUi {
+            (PasskeyProviderActivity::class.java.getDeclaredField("biometric").apply { isAccessible = true }.get(provider) as? androidx.biometric.BiometricPrompt)?.cancelAuthentication()
+            descendants(provider.window.decorView).filterIsInstance<Button>().single { it.text == provider.getString(R.string.passkey_use_password) }.performClick()
+            descendants(provider.window.decorView).filterIsInstance<EditText>().single { it.isShown }.setText("wrong-fixture-password")
+            descendants(provider.window.decorView).filterIsInstance<Button>().single().performClick()
+        }
+        await { !PasskeyProviderActivity::class.java.getDeclaredField("running").apply { isAccessible = true }.getBoolean(provider) }
+        onUi {
+            assertNotEquals(View.VISIBLE, provider.findViewById<View>(R.id.headerSearch)?.visibility)
+            descendants(provider.window.decorView).filterIsInstance<EditText>().single { it.isShown }.setText("qa-fixture-password")
+            descendants(provider.window.decorView).filterIsInstance<Button>().single().performClick()
+        }
+        await { provider.findViewById<EditText>(R.id.headerSearch)?.visibility == View.VISIBLE }
+        assertSame(snapshot, repository.database.value)
+        onUi { provider.finish() }
+    }
+
+    @Test fun passkeyUnlockPrefersConfiguredBiometricsAndKeepsExplicitPasswordFallback() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        assumeTrue(androidx.biometric.BiometricManager.from(context).canAuthenticate(
+            androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS)
+        val material = repository.quickMaterial()
+        try { repository.secrets.save("quick", repository.secrets.encryptCipher(false), material) } finally { material.fill(0) }
+        onUi { repository.lock() }
+        val provider = startSyntheticPasskeyCreation()
+        onUi {
+            assertTrue(descendants(provider.window.decorView).filterIsInstance<EditText>().none { it.isShown })
+            assertTrue(descendants(provider.window.decorView).filterIsInstance<Button>().any { it.text == provider.getString(R.string.passkey_use_password) })
+            provider.finish()
+        }
+    }
+
+    /** Real Credential Manager / provider / biometric PIN flow in an isolated emulator. */
+    @Test fun credentialProviderCreatesAndSignsThroughAndroidSystem() = verifySystemPasskeyFlow(fromEditor = false)
+    @Test fun editorDelegatedRegistrationReturnsVerifiedCredentialThroughAndroidSystem() = verifySystemPasskeyFlow(fromEditor = true)
+    private fun verifySystemPasskeyFlow(fromEditor: Boolean) {
+        assumeTrue(Build.VERSION.SDK_INT >= 34 && Build.HARDWARE in setOf("ranchu", "goldfish"))
+        val automation = instrumentation.uiAutomation
+        val previous = testShell("settings get secure credential_service").trim()
+        val previousPrimary = testShell("settings get secure credential_service_primary").trim()
+        val component = "${context.packageName}/app.keyra.passkeys.PasskeyProviderService"
+        try {
+            testShell("settings put secure credential_service $component")
+            testShell("settings put secure credential_service_primary $component")
+            awaitLong { context.getSystemService(android.credentials.CredentialManager::class.java)
+                .isEnabledCredentialProviderService(android.content.ComponentName(context, PasskeyProviderService::class.java)) }
+            // isEnabled reads the new setting before system_server's SettingsObserver rebuilds
+            // its provider cache. Let that asynchronous update finish in this fresh emulator.
+            Thread.sleep(1000)
+            if (fromEditor) {
+                openEntry(); click(R.id.editButton)
+                onUi { PasskeyEditorRequests.arm(repository, androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].editing!!, context.packageName) }
+            }
+            val registrationHash = if (fromEditor) WebAuthn.sha256("independent registration client data".toByteArray()) else null
+            val createJson = """{"challenge":"MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE","rp":{"id":"example.org","name":"Example"},"user":{"id":"YWxpY2U","name":"alice","displayName":"Alice"},"pubKeyCredParams":[{"type":"public-key","alg":-7}],"attestation":"none","authenticatorSelection":{"residentKey":"required","userVerification":"${if (fromEditor) "preferred" else "required"}"}}"""
+            val created = AtomicReference<String?>()
+            val failure = AtomicReference<Throwable?>()
+            val createMonitor = instrumentation.addMonitor(PasskeyProviderActivity::class.java.name, null, false)
+            onUi {
+                activity.lifecycleScope.launch {
+                    try {
+                        val response = androidx.credentials.CredentialManager.create(activity).createCredential(activity,
+                            androidx.credentials.CreatePublicKeyCredentialRequest(createJson, origin = "https://example.org", clientDataHash = registrationHash))
+                        created.set((response as androidx.credentials.CreatePublicKeyCredentialResponse).registrationResponseJson)
+                    } catch (e: Throwable) { failure.set(e) }
+                }
+            }
+            try { clickPopupText("Continue") } catch (e: AssertionError) {
+                val labels = mutableListOf<String>()
+                fun inspect(node: android.view.accessibility.AccessibilityNodeInfo) {
+                    node.text?.let { labels += it.toString() }
+                    repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
+                }
+                instrumentation.uiAutomation.rootInActiveWindow?.let(::inspect)
+                throw AssertionError("Credential picker unavailable; request failure=${failure.get()}; UI=$labels", e)
+            }
+            val creator = instrumentation.waitForMonitorWithTimeout(createMonitor, 8000) as? PasskeyProviderActivity
+            instrumentation.removeMonitor(createMonitor)
+            assertNotNull("Create entry picker did not open", creator)
+            confirmEmulatorPin()
+            if (!fromEditor) {
+                await { creator!!.findViewById<EditText>(R.id.headerSearch)?.visibility == View.VISIBLE }
+                onUi { creator!!.findViewById<View>(R.id.addButton).performClick() }
+            }
+            awaitLong { created.get() != null || failure.get() != null }
+            assertNull("Create failed: ${failure.get()}", failure.get())
+            val registration = org.json.JSONObject(created.get()!!)
+            val credentialId = registration.getString("id")
+            val entry = Kdbx.entries(repository.database.value!!).single { Passkey.from(it)?.credentialId == credentialId }
+            assertEquals("example.org", Passkey.from(entry)!!.rpId)
+            assertNotNull(Passkey.from(entry)!!.privateKey())
+            if (fromEditor) {
+                assertEquals(entryId, entry.uuid)
+                assertEquals(1, Kdbx.entries(repository.database.value!!).size)
+                assertEquals("e30", registration.getJSONObject("response").getString("clientDataJSON"))
+            }
+            await { activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && activity.hasWindowFocus() }
+            onUi { repository.lock() }
+            val assertion = AtomicReference<String?>()
+            val clientHash = WebAuthn.sha256("independent browser client data".toByteArray())
+            val unlockMonitor = instrumentation.addMonitor(PasskeyProviderActivity::class.java.name, null, false)
+            onUi {
+                activity.lifecycleScope.launch {
+                    try {
+                        val options = """{"challenge":"MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDI","rpId":"example.org","userVerification":"required","allowCredentials":[{"type":"public-key","id":"$credentialId"}]}"""
+                        val response = androidx.credentials.CredentialManager.create(activity).getCredential(activity,
+                            androidx.credentials.GetCredentialRequest(listOf(androidx.credentials.GetPublicKeyCredentialOption(options, clientDataHash = clientHash)), origin = "https://example.org"))
+                        assertion.set((response.credential as androidx.credentials.PublicKeyCredential).authenticationResponseJson)
+                    } catch (e: Throwable) { failure.set(e) }
+                }
+            }
+            clickPopupText(activity.getString(R.string.passkey_unlock))
+            val unlockActivity = instrumentation.waitForMonitorWithTimeout(unlockMonitor, 8000)
+            instrumentation.removeMonitor(unlockMonitor)
+            assertNotNull("Unlock activity did not open", unlockActivity)
+            onUi {
+                val views = descendants(unlockActivity!!.window.decorView)
+                views.filterIsInstance<EditText>().single { it.isShown }.setText("qa-fixture-password")
+                views.filterIsInstance<Button>().single().performClick()
+            }
+            await { unlockActivity!!.isFinishing }
+            val signMonitor = instrumentation.addMonitor(PasskeyProviderActivity::class.java.name, null, false)
+            clickPopupText("alice")
+            var signer = instrumentation.waitForMonitorWithTimeout(signMonitor, 3000)
+            if (signer == null) {
+                clickPopupText("Continue")
+                signer = instrumentation.waitForMonitorWithTimeout(signMonitor, 8000)
+            }
+            instrumentation.removeMonitor(signMonitor)
+            assertNotNull("Selected passkey did not open", signer)
+            confirmEmulatorPin()
+            awaitLong { assertion.get() != null || failure.get() != null }
+            assertNull("Get failed: ${failure.get()}", failure.get())
+            val result = org.json.JSONObject(assertion.get()!!)
+            assertEquals(credentialId, result.getString("id"))
+            val response = result.getJSONObject("response")
+            val signature = Passkey.decode(response.getString("signature"))
+            assertTrue(signature.isNotEmpty())
+            assertEquals("YWxpY2U", response.getString("userHandle"))
+            assertEquals("e30", response.getString("clientDataJSON"))
+            val publicKey = assertBrowserRegistration(registration.toString())
+            val auth = Passkey.decode(registration.getJSONObject("response").getString("authenticatorData"))
+            assertEquals("Registration must include actual user verification", 4, auth[32].toInt() and 4)
+            assertTrue(java.security.Signature.getInstance("SHA256withECDSA").run {
+                initVerify(publicKey); update(Passkey.decode(response.getString("authenticatorData"))); update(clientHash); verify(signature)
+            })
+        } finally {
+            for ((name, value) in listOf("credential_service" to previous, "credential_service_primary" to previousPrimary)) {
+                require(value == "null" || value.matches(Regex("[A-Za-z0-9_.$/:]+")))
+                testShell(if (value == "null") "settings delete secure $name" else "settings put secure $name $value")
+            }
+        }
+    }
+
+    private fun confirmEmulatorPin() {
+        check(Build.HARDWARE in setOf("ranchu", "goldfish"))
+        // Wait for the real system PIN input; a fixed delay can type before its animation ends.
+        fun hasInput(node: android.view.accessibility.AccessibilityNodeInfo): Boolean =
+            node.isEditable || node.className?.toString()?.endsWith("EditText") == true ||
+                (0 until node.childCount).any { node.getChild(it)?.let(::hasInput) == true }
+        fun find(node: android.view.accessibility.AccessibilityNodeInfo, label: String): android.view.accessibility.AccessibilityNodeInfo? {
+            if (node.text?.toString() == label || node.contentDescription?.toString() == label) return node
+            return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let { child -> find(child, label) } }
+        }
+        val deadline = System.currentTimeMillis() + 12000
+        while (instrumentation.uiAutomation.rootInActiveWindow?.let {
+                it.packageName?.toString() in setOf("com.android.systemui", "com.android.settings") &&
+                    (hasInput(it) || (find(it, "1") != null && find(it, "Enter") != null))
+            } != true) {
+            if (System.currentTimeMillis() >= deadline) {
+                val labels = mutableListOf<String>()
+                fun inspect(node: android.view.accessibility.AccessibilityNodeInfo) {
+                    labels += "${node.packageName}:${node.className}:${node.isEditable}:${node.text}:${node.contentDescription}"
+                    repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
+                }
+                instrumentation.uiAutomation.rootInActiveWindow?.let(::inspect)
+                fail("System PIN input did not appear: $labels")
+            }
+            Thread.sleep(100)
+        }
+        if (instrumentation.uiAutomation.rootInActiveWindow?.let { find(it, "Enter") } != null) {
+            for (label in listOf("1", "2", "3", "4", "Enter")) {
+                val node = find(instrumentation.uiAutomation.rootInActiveWindow!!, label) ?: error("PIN key unavailable")
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                testShell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+            }
+            return
+        }
+        for (command in listOf("input text 1234", "input keyevent KEYCODE_ENTER")) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+        }
+    }
+    private fun testShell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().toString(Charsets.UTF_8) }
+    private fun awaitLong(check: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 20000
+        while (System.currentTimeMillis() < deadline) { if (onUiValue(check)) return; Thread.sleep(100) }
+        fail("Credential Manager response timed out")
+    }
+
     @Test fun totpUpdatesCopiesAndRemainsProtectedInEditor() {
         val uri = "otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP&period=1&digits=6&issuer=Example"
         runBlocking {
@@ -242,11 +614,11 @@ class EntryUiTest {
         onUi { editor(activity.getString(R.string.field_title)).findViewById<EditText>(R.id.fieldInput).setText("Unsaved QR title") }
         click(R.id.menuButton)
         clickPopupText("TOTP")
-        val field = MainActivity::class.java.getDeclaredField("totpScanner").apply { isAccessible = true }
-        await { (field.get(activity) as? TotpScannerDialog)?.isShowing == true }
-        val result = TotpScannerDialog::class.java.getDeclaredMethod("handleResult", String::class.java).apply { isAccessible = true }
+        val field = MainActivity::class.java.getDeclaredField("qrScanner").apply { isAccessible = true }
+        await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
+        val result = QrScannerDialog::class.java.getDeclaredMethod("handleResult", String::class.java).apply { isAccessible = true }
         onUi {
-            val scanner = field.get(activity) as TotpScannerDialog
+            val scanner = field.get(activity) as QrScannerDialog
             assertTrue(scanner.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
             result.invoke(scanner, "https://example.org")
             assertTrue(scanner.isShowing)
@@ -261,14 +633,34 @@ class EntryUiTest {
         }
         click(R.id.menuButton)
         clickPopupText("TOTP")
-        await { (field.get(activity) as? TotpScannerDialog)?.isShowing == true }
-        onUi { (field.get(activity) as TotpScannerDialog).cancel() }
+        await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
+        onUi { (field.get(activity) as QrScannerDialog).cancel() }
         onUi { assertEquals(uri, editor("otp").findViewById<EditText>(R.id.fieldInput).text.toString()) }
         click(R.id.saveButton)
         await { activity.findViewById<ImageButton>(R.id.saveButton).visibility == View.GONE }
         val saved = repository.database.value!!.getEntryBy { uuid == entryId }!!.fields["otp"]!!
         assertTrue(saved is EntryValue.Encrypted)
         assertEquals(uri, saved.content)
+    }
+
+    @Test fun editorPasskeyScannerRejectsTotpAndLeavesFieldsUnchanged() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.CAMERA)
+        openEntry(); click(R.id.editButton); click(R.id.menuButton); clickPopupText("Passkey")
+        val field = MainActivity::class.java.getDeclaredField("qrScanner").apply { isAccessible = true }
+        await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
+        onUi {
+            val before = descendants(activity.findViewById(R.id.content)).filterIsInstance<EditableEntryFieldView>()
+                .map { it.findViewById<TextView>(R.id.fieldLabel).text.toString() }
+            val scanner = field.get(activity) as QrScannerDialog
+            val handle = QrScannerDialog::class.java.getDeclaredMethod("handleResult", String::class.java).apply { isAccessible = true }
+            handle.invoke(scanner, "otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP")
+            assertTrue(scanner.isShowing)
+            scanner.cancel()
+            val after = descendants(activity.findViewById(R.id.content)).filterIsInstance<EditableEntryFieldView>()
+                .map { it.findViewById<TextView>(R.id.fieldLabel).text.toString() }
+            assertEquals(before, after)
+        }
     }
 
     @Test fun conflictWarningUpdatesAboveListsAndOpensResolution() {
@@ -402,7 +794,7 @@ class EntryUiTest {
             val content = activity.findViewById<ViewGroup>(R.id.content)
             val checks = descendants(content).filterIsInstance<ToggleButton>()
             checks[0].isChecked = false; checks[1].isChecked = false; checks[2].isChecked = true; checks[3].isChecked = false
-            descendants(content).filterIsInstance<EditText>().single().setText("12")
+            descendants(content).filterIsInstance<EditText>().single { it.isShown }.setText("12")
             assertTrue(activity.findViewById<ImageButton>(R.id.saveButton).isEnabled)
             val preview = descendants(content).filterIsInstance<EntryFieldView>().single()
             preview.findViewById<ImageButton>(R.id.toggleField).performClick()
@@ -563,7 +955,12 @@ class EntryUiTest {
     private fun clickPopupText(text: String, optional: Boolean = false) {
         val deadline = System.currentTimeMillis() + if (optional) 500 else 4_000
         while (System.currentTimeMillis() < deadline) {
-            val nodes = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text).orEmpty()
+            val nodes = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+            fun walk(node: android.view.accessibility.AccessibilityNodeInfo) {
+                if (node.text?.toString()?.equals(text, ignoreCase = true) == true) nodes += node
+                repeat(node.childCount) { node.getChild(it)?.let(::walk) }
+            }
+            instrumentation.uiAutomation.rootInActiveWindow?.let(::walk)
             for (node in nodes.filter { it.text?.toString()?.equals(text, ignoreCase = true) == true }) {
                 var target: android.view.accessibility.AccessibilityNodeInfo? = node
                 while (target != null) {
@@ -571,6 +968,16 @@ class EntryUiTest {
                         instrumentation.waitForIdleSync(); return
                     }
                     target = target.parent
+                }
+                if (node.isEnabled) {
+                    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                    if (!bounds.isEmpty) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                        val up = android.view.MotionEvent.obtain(now, now + 50, android.view.MotionEvent.ACTION_UP, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                        instrumentation.sendPointerSync(down); instrumentation.sendPointerSync(up)
+                        down.recycle(); up.recycle(); instrumentation.waitForIdleSync(); return
+                    }
                 }
             }
             Thread.sleep(50)

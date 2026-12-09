@@ -49,6 +49,8 @@ class VaultRepository(private val context: Context) {
     fun cancelScheduledLock() { lockHandler.removeCallbacks(lockAction) }
 
     fun lock() {
+        app.keyra.passkeys.PasskeyEditorRequests.onLock()
+        app.keyra.passkeys.PasskeySavedEntry.clear()
         generation++; preparedConflictReview = null; mutableDb.value = null; unlockMaterial = null
         message.value = ""
     }
@@ -96,6 +98,19 @@ class VaultRepository(private val context: Context) {
                 if (store.preferences.getBoolean("conflict", false)) tryResolveSavedConflict()
             }
         } finally { selectedKey?.fill(0) }
+    }
+    /** Reauthenticate an open vault without replacing its current database or accepting a stale unlock. */
+    suspend fun verifyPassword(password: String): Boolean = withContext(Dispatchers.IO) {
+        if (password.isEmpty()) return@withContext false
+        gate.withLock {
+            val snapshot = mutableDb.value ?: return@withLock false
+            val token = generation
+            val selectedKey = secrets.getVaultKeyfile()
+            try {
+                val checked = runCatching { Kdbx.read(store.local, Kdbx.credentials(password, selectedKey)) }.getOrNull()
+                checked != null && checked.content.group.uuid == snapshot.content.group.uuid && token == generation && mutableDb.value === snapshot
+            } finally { selectedKey?.fill(0) }
+        }
     }
     suspend fun create(password: String, keyfile: ByteArray?) = operation {
         val token = generation
@@ -145,7 +160,7 @@ class VaultRepository(private val context: Context) {
             finally { file.delete() }
         }
     }
-    suspend fun mutate(transform: (KeePassDatabase) -> KeePassDatabase) = operation {
+    suspend fun mutate(rethrowFailure: Boolean = false, transform: (KeePassDatabase) -> KeePassDatabase) = operation(rethrowFailure) {
         check(!store.preferences.getBoolean("conflict", false)) { "RESOLVE_CONFLICT_FIRST" }
         val token = generation
         val db = mutableDb.value ?: error("LOCKED")
@@ -537,7 +552,7 @@ class VaultRepository(private val context: Context) {
             mutableStatus.value
         }
     }
-    private suspend fun operation(block: () -> Unit) = withContext(Dispatchers.IO) {
+    private suspend fun operation(rethrowFailure: Boolean = false, block: () -> Unit) = withContext(Dispatchers.IO) {
         gate.withLock {
             busy.value = true; message.value = ""
             try { block() } catch (cancelled: CancellationException) { throw cancelled }
@@ -555,6 +570,7 @@ class VaultRepository(private val context: Context) {
                     "UNRESOLVABLE_TREE_EXPORT_REQUIRED" -> L10n.text(context, R.string.ui_the_database_structure_could_not_be_reconciled_export_both_versio_211)
                     else -> L10n.text(context, R.string.ui_operation_failed_check_the_password_key_file_access_permissions_a_212)
                 }
+                if (rethrowFailure) throw e
             } finally { busy.value = false }
         }
     }

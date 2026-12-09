@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.security.KeyStore
+import java.security.MessageDigest
 
 plugins { id("com.android.application"); kotlin("android") }
 
@@ -76,7 +78,28 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
     implementation("androidx.work:work-runtime:2.10.1")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.credentials:credentials:1.6.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }
+
+// Test RP identity is trusted only in the isolated .qa package, never in release/debug builds.
+val qaPasskeyAssets = layout.buildDirectory.dir("generated/qa-passkey-assets")
+android.sourceSets.getByName("qa").assets.srcDir(qaPasskeyAssets)
+val generateQaPasskeyAllowlist = tasks.register("generateQaPasskeyAllowlist") {
+    val source = layout.projectDirectory.file("src/main/assets/passkey-privileged-apps.json")
+    inputs.file(source)
+    outputs.dir(qaPasskeyAssets)
+    doLast {
+        val signing = android.signingConfigs.getByName("debug")
+        val store = KeyStore.getInstance(signing.storeType ?: "JKS")
+        signing.storeFile!!.inputStream().use { store.load(it, signing.storePassword!!.toCharArray()) }
+        val hash = MessageDigest.getInstance("SHA-256").digest(store.getCertificate(signing.keyAlias).encoded)
+            .joinToString(":") { "%02X".format(it) }
+        val entry = """{"type":"android","info":{"package_name":"$publicApplicationId.qa","signatures":[{"build":"release","cert_fingerprint_sha256":"$hash"}]}}"""
+        val text = source.asFile.readText().replaceFirst("\"apps\": [", "\"apps\": [$entry,")
+        qaPasskeyAssets.get().asFile.apply { mkdirs() }.resolve("passkey-privileged-apps.json").writeText(text)
+    }
+}
+tasks.matching { it.name == "mergeQaAssets" }.configureEach { dependsOn(generateQaPasskeyAllowlist) }

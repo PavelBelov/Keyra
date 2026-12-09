@@ -35,6 +35,7 @@ class JournalView(context: Context) : LinearLayout(context) {
             val date = TextView(context).apply { textSize = 12f; setTextColor(ContextCompat.getColor(context, R.color.settings_secondary)) }
             val info = TextView(context).apply {
                 textSize = 16f; setTextColor(ContextCompat.getColor(context, R.color.settings_text))
+                setTextIsSelectable(true)
                 setPadding(0, dp(6), 0, 0); setTypeface(typeface, Typeface.NORMAL)
             }
             body.addView(date); body.addView(info)

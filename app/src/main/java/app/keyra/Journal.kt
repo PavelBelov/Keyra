@@ -28,6 +28,7 @@ fun syncFailureDescription(context: Context, code: String?): String? {
 fun journalInformation(context: Context, event: String): String? {
     val parts = event.split(' ')
     val code = parts.firstOrNull().orEmpty()
+    if (code == "PASSKEY") return L10n.text(context, R.string.passkey_diagnostic) + " · " + parts.drop(1).joinToString(" ")
     if (code.startsWith("ENTRY_") || code.startsWith("GROUP_")) {
         val information = when (code) {
             "ENTRY_ADDED" -> L10n.text(context, R.string.ui_entry_added_282)

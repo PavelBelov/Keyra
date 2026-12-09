@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "applicationId": "xnet13.keyra",
   "scope": "Selected external releaseRuntimeClasspath artifacts before R8 shrinking; excludes build/test tooling and vendored source/artwork",
-  "artifactCount": 69,
+  "artifactCount": 70,
   "artifacts": [
     {
       "coordinate": "androidx.activity:activity-ktx:1.10.1",
@@ -209,21 +209,21 @@
       "licensePomSha256": "748a34eb5d13d19d187adecaea82667fded5f1b0b98a655e13ed2e4a8b3d8ae6"
     },
     {
-      "coordinate": "androidx.core:core-ktx:1.13.1",
-      "file": "core-ktx-1.13.1.aar",
+      "coordinate": "androidx.core:core-ktx:1.15.0",
+      "file": "core-ktx-1.15.0.aar",
       "type": "aar",
-      "sha256": "19ba50d094c7368ede1b4ccf1195ceb83e35970736593f823e5af716f8d05d70",
+      "sha256": "c72c97ff4a32308bcaf3061eea5ddf33455ce413cee4aa1d5c82440c5759d4bc",
       "licenses": [
         "Apache-2.0"
       ],
       "declaredLicenseNames": [
         "The Apache Software License, Version 2.0"
       ],
-      "pomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.pom",
-      "pomSha256": "31cc345b8c6cdd2046dcf67872df8a8cb4f44ea0cade4df80002caa7e3b71809",
-      "licensePomCoordinate": "androidx.core:core-ktx:1.13.1",
-      "licensePomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.pom",
-      "licensePomSha256": "31cc345b8c6cdd2046dcf67872df8a8cb4f44ea0cade4df80002caa7e3b71809"
+      "pomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.15.0/core-ktx-1.15.0.pom",
+      "pomSha256": "417c6aa0279ec78db02fe395d401a09bcaaa9d82d935148a3e2de90fdf38d94c",
+      "licensePomCoordinate": "androidx.core:core-ktx:1.15.0",
+      "licensePomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.15.0/core-ktx-1.15.0.pom",
+      "licensePomSha256": "417c6aa0279ec78db02fe395d401a09bcaaa9d82d935148a3e2de90fdf38d94c"
     },
     {
       "coordinate": "androidx.core:core-viewtree:1.0.0",
@@ -243,21 +243,38 @@
       "licensePomSha256": "d4f2ed1176fa8c5612b80f74c952a8799142a9ed36022a1a238fde5b140580d9"
     },
     {
-      "coordinate": "androidx.core:core:1.13.1",
-      "file": "core-1.13.1.aar",
+      "coordinate": "androidx.core:core:1.15.0",
+      "file": "core-1.15.0.aar",
       "type": "aar",
-      "sha256": "2c27de199535675005553066597a4b20fa1eea7c228ab4ef6b32b5fe39ca1f59",
+      "sha256": "432b85a1974076e14b487ece4a28c59a84f1b9efc3fc8be72cd7f05d32055e51",
       "licenses": [
         "Apache-2.0"
       ],
       "declaredLicenseNames": [
         "The Apache Software License, Version 2.0"
       ],
-      "pomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core/1.13.1/core-1.13.1.pom",
-      "pomSha256": "527abfa5a8d6af748b37e1c0162d1633a2d5ea4387b0205a8b436b6214ba1cf6",
-      "licensePomCoordinate": "androidx.core:core:1.13.1",
-      "licensePomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core/1.13.1/core-1.13.1.pom",
-      "licensePomSha256": "527abfa5a8d6af748b37e1c0162d1633a2d5ea4387b0205a8b436b6214ba1cf6"
+      "pomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core/1.15.0/core-1.15.0.pom",
+      "pomSha256": "e168ae56064b8e5a40bce415ef95ffd5a813abb5456d2775f0fef426ed49e35a",
+      "licensePomCoordinate": "androidx.core:core:1.15.0",
+      "licensePomUrl": "https://dl.google.com/dl/android/maven2/androidx/core/core/1.15.0/core-1.15.0.pom",
+      "licensePomSha256": "e168ae56064b8e5a40bce415ef95ffd5a813abb5456d2775f0fef426ed49e35a"
+    },
+    {
+      "coordinate": "androidx.credentials:credentials:1.6.0",
+      "file": "credentials-1.6.0.aar",
+      "type": "aar",
+      "sha256": "9051922592ee3c92370ce3f942d66661f1e9050ac5b370932c71f0a380acf227",
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "declaredLicenseNames": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "pomUrl": "https://dl.google.com/dl/android/maven2/androidx/credentials/credentials/1.6.0/credentials-1.6.0.pom",
+      "pomSha256": "3193f02566989b0e59334e374d9982d8f30a12fae907d7719efbc4d0054f9b04",
+      "licensePomCoordinate": "androidx.credentials:credentials:1.6.0",
+      "licensePomUrl": "https://dl.google.com/dl/android/maven2/androidx/credentials/credentials/1.6.0/credentials-1.6.0.pom",
+      "licensePomSha256": "3193f02566989b0e59334e374d9982d8f30a12fae907d7719efbc4d0054f9b04"
     },
     {
       "coordinate": "androidx.cursoradapter:cursoradapter:1.0.0",

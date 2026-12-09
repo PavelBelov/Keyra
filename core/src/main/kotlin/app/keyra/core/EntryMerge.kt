@@ -85,7 +85,26 @@ internal object EntryMerge {
         val baseDates = base?.let { EntryFieldClocks.dates(it) }.orEmpty()
         val fields = linkedMapOf<String, EntryValue>()
         val dates = linkedMapOf<String, Instant?>()
-        for (name in local.fields.keys + remote.fields.keys + base?.fields?.keys.orEmpty() + leftDates.keys + rightDates.keys) {
+        // A passkey is one credential: never combine its private key with another revision's ID/user.
+        val passkeyNames = (local.fields.keys + remote.fields.keys + base?.fields?.keys.orEmpty() + leftDates.keys + rightDates.keys)
+            .filter(Passkey::isField).toSet()
+        if (passkeyNames.isNotEmpty()) {
+            fun same(a: Entry?, b: Entry?) = passkeyNames.all { name -> EntryFieldClocks.same(a?.fields?.get(name), b?.fields?.get(name)) }
+            val takeRemote = when {
+                same(local, remote) -> false
+                base != null && same(local, base) -> true
+                base != null && same(remote, base) -> false
+                else -> choice("ENTRY_FIELD", Passkey.KEY).also {
+                    if (it == null) issues += MergeIssue(local.uuid, "ENTRY_FIELD", true, Passkey.KEY)
+                } ?: false
+            }
+            val selected = if (takeRemote) remote else local
+            passkeyNames.forEach { name ->
+                selected.fields[name]?.let { fields[name] = it }
+                dates[name] = if (takeRemote) rightDates[name] else leftDates[name]
+            }
+        }
+        for (name in (local.fields.keys + remote.fields.keys + base?.fields?.keys.orEmpty() + leftDates.keys + rightDates.keys).filterNot(Passkey::isField)) {
             val l = local.fields[name]; val r = remote.fields[name]; val b = base?.fields?.get(name)
             val lt = leftDates[name]; val rt = rightDates[name]
             val baseTime = baseDates[name] ?: base?.times?.lastModificationTime?.truncatedTo(ChronoUnit.SECONDS)
