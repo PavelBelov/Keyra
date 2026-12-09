@@ -1,0 +1,4 @@
+Added passkey support on Android 14 and later.
+Added a unified QR scanner for TOTP and FIDO, with entry selection for saving TOTP.
+Improved entry search, autofill, and the user interface.
+Improved automatic vault locking based on user activity.

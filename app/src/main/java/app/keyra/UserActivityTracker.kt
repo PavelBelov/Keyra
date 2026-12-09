@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.widget.EditText
-import androidx.appcompat.view.WindowCallbackWrapper
 
 /** Includes dialog input and IME text commits, which Activity.onUserInteraction misses. */
 internal fun Window.trackUserActivity(interaction: () -> Unit) {
@@ -35,22 +34,22 @@ internal fun Window.trackUserActivity(interaction: () -> Unit) {
         input?.addTextChangedListener(watcher)
     }
     val focusListener = ViewTreeObserver.OnGlobalFocusChangeListener { _, focused -> watchFocus(focused) }
-    val tracking = object : WindowCallbackWrapper(original) {
+    val tracking = object : Window.Callback by original {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (!disposed && event.actionMasked != MotionEvent.ACTION_CANCEL) interaction()
-            return super.dispatchTouchEvent(event)
+            return original.dispatchTouchEvent(event)
         }
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (!disposed && event.action == KeyEvent.ACTION_DOWN) interaction()
-            return super.dispatchKeyEvent(event)
+            return original.dispatchKeyEvent(event)
         }
         override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
             if (!disposed) interaction()
-            return super.dispatchGenericMotionEvent(event)
+            return original.dispatchGenericMotionEvent(event)
         }
         override fun dispatchKeyShortcutEvent(event: KeyEvent): Boolean {
             if (!disposed) interaction()
-            return super.dispatchKeyShortcutEvent(event)
+            return original.dispatchKeyShortcutEvent(event)
         }
     }
     callback = tracking
