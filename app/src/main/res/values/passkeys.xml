@@ -11,7 +11,6 @@
     <string name="passkey_diagnostic">Passkey diagnostics</string>
     <string name="passkey_error_reference">Error %1$s. Details are in Keyra’s journal.</string>
     <bool name="passkey_provider_enabled">false</bool>
-    <string name="passkey_label" translatable="false">Passkey</string>
     <string name="passkey_save_in_vault">Save the passkey in Keyra</string>
     <string name="passkey_unlock">Unlock Keyra</string>
     <string name="passkey_unlock_failed">Could not unlock the database.</string>
@@ -20,8 +19,5 @@
     <string name="passkey_operation_failed">The passkey request could not be completed. Check the database, app or browser access, and supported algorithms.</string>
     <string name="passkey_settings">Passkeys</string>
     <string name="passkey_settings_description">Choose Keyra as a credential provider in Android settings. Passkeys require Android 14 or later.</string>
-    <string name="passkey_scan_prompt">Scan the QR code</string>
-    <string name="passkey_scan_invalid">This is not a supported FIDO QR code.</string>
-    <string name="passkey_camera_permission">Allow camera access to scan a FIDO QR code.</string>
     <string name="passkey_qr_unavailable">No trusted system FIDO handler is available. Cross-device sign-in requires a compatible Android FIDO service.</string>
 </resources>

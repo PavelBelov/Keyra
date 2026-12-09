@@ -290,9 +290,9 @@
     <string name="autofill_select_entry">Sélectionner une entrée</string>
     <string name="autofill_select_for_app">Sélectionnez une entrée pour vous connecter à %1$s. Ouvrez un dossier ou effectuez une recherche dans votre base de données.</string>
     <string name="totp_invalid">Paramètres TOTP invalides</string>
-    <string name="totp_scan_prompt">Dirigez la caméra vers un code QR TOTP.</string>
-    <string name="totp_scan_invalid">Ce code QR ne contient pas de paramètres TOTP pris en charge.</string>
-    <string name="totp_camera_permission">Autorisez la caméra pour scanner un code QR TOTP.</string>
-    <string name="totp_camera_unavailable">Caméra indisponible. Fermez le scanner et réessayez.</string>
+    <string name="qr_scan_prompt">Scannez le code QR</string>
+    <string name="qr_scan_invalid">Ce code QR n’est pas pris en charge.</string>
+    <string name="qr_camera_permission">Autorisez la caméra pour scanner un code QR.</string>
+    <string name="qr_camera_unavailable">Caméra indisponible. Fermez le scanner et réessayez.</string>
     <string name="totp_remaining">%1$d s restantes</string>
 </resources>

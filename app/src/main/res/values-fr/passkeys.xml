@@ -18,8 +18,5 @@
     <string name="passkey_operation_failed">Impossible de terminer la demande. Vérifiez la base de données, l’accès de l’application ou du navigateur et les algorithmes pris en charge.</string>
     <string name="passkey_settings">Clés d’accès</string>
     <string name="passkey_settings_description">Sélectionnez Keyra comme fournisseur d’identifiants dans les paramètres Android. Android 14 ou une version ultérieure est requis.</string>
-    <string name="passkey_scan_prompt">Scannez le code QR</string>
-    <string name="passkey_scan_invalid">Ce code QR FIDO n’est pas pris en charge.</string>
-    <string name="passkey_camera_permission">Autorisez la caméra pour scanner un code QR FIDO.</string>
     <string name="passkey_qr_unavailable">Aucun service FIDO système de confiance disponible. Un service FIDO Android compatible est requis.</string>
 </resources>

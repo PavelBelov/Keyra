@@ -41,6 +41,7 @@ import app.keyra.core.Totp
 import app.keyra.core.Passkey
 import app.keyra.core.WebAuthn
 import app.keyra.passkeys.assertBrowserRegistration
+import app.keyra.passkeys.FidoQr
 import app.keyra.passkeys.PasskeyProviderActivity
 import app.keyra.passkeys.PasskeyProviderService
 import app.keyra.passkeys.PasskeySelections
@@ -613,7 +614,7 @@ class EntryUiTest {
         click(R.id.editButton)
         onUi { editor(activity.getString(R.string.field_title)).findViewById<EditText>(R.id.fieldInput).setText("Unsaved QR title") }
         click(R.id.menuButton)
-        clickPopupText("TOTP")
+        clickPopupText(activity.getString(if (Build.VERSION.SDK_INT >= 34) R.string.totp_passkey_scan else R.string.totp_label))
         val field = MainActivity::class.java.getDeclaredField("qrScanner").apply { isAccessible = true }
         await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
         val result = QrScannerDialog::class.java.getDeclaredMethod("handleResult", String::class.java).apply { isAccessible = true }
@@ -632,7 +633,7 @@ class EntryUiTest {
             assertEquals("Unsaved QR title", editor(activity.getString(R.string.field_title)).findViewById<EditText>(R.id.fieldInput).text.toString())
         }
         click(R.id.menuButton)
-        clickPopupText("TOTP")
+        clickPopupText(activity.getString(if (Build.VERSION.SDK_INT >= 34) R.string.totp_passkey_scan else R.string.totp_label))
         await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
         onUi { (field.get(activity) as QrScannerDialog).cancel() }
         onUi { assertEquals(uri, editor("otp").findViewById<EditText>(R.id.fieldInput).text.toString()) }
@@ -643,23 +644,38 @@ class EntryUiTest {
         assertEquals(uri, saved.content)
     }
 
-    @Test fun editorPasskeyScannerRejectsTotpAndLeavesFieldsUnchanged() {
+    @Test fun editorQrScannerRoutesFidoToAndroidWithoutImportingTotp() {
         assumeTrue(Build.VERSION.SDK_INT >= 34)
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.CAMERA)
-        openEntry(); click(R.id.editButton); click(R.id.menuButton); clickPopupText("Passkey")
-        val field = MainActivity::class.java.getDeclaredField("qrScanner").apply { isAccessible = true }
-        await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
-        onUi {
-            val before = descendants(activity.findViewById(R.id.content)).filterIsInstance<EditableEntryFieldView>()
-                .map { it.findViewById<TextView>(R.id.fieldLabel).text.toString() }
-            val scanner = field.get(activity) as QrScannerDialog
-            val handle = QrScannerDialog::class.java.getDeclaredMethod("handleResult", String::class.java).apply { isAccessible = true }
-            handle.invoke(scanner, "otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP")
-            assertTrue(scanner.isShowing)
-            scanner.cancel()
-            val after = descendants(activity.findViewById(R.id.content)).filterIsInstance<EditableEntryFieldView>()
-                .map { it.findViewById<TextView>(R.id.fieldLabel).text.toString() }
-            assertEquals(before, after)
+        val code = "FIDO:/123456789012345678901234567890"
+        val probe = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) = Unit
+        }
+        assumeTrue("No compatible FIDO system handler", FidoQr.launch(probe, code))
+        val route = android.content.IntentFilter(Intent.ACTION_VIEW).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addDataScheme("FIDO")
+        }
+        val monitor = instrumentation.addMonitor(route, null, true)
+        try {
+            openEntry()
+            click(R.id.editButton)
+            click(R.id.menuButton)
+            clickPopupText(activity.getString(R.string.totp_passkey_scan))
+            val field = MainActivity::class.java.getDeclaredField("qrScanner").apply { isAccessible = true }
+            await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
+            onUi {
+                val scanner = field.get(activity) as QrScannerDialog
+                val handle = QrScannerDialog::class.java.getDeclaredMethod("handleResult", String::class.java).apply { isAccessible = true }
+                handle.invoke(scanner, code)
+                assertFalse(scanner.isShowing)
+                assertFalse(descendants(activity.findViewById(R.id.content)).filterIsInstance<EditableEntryFieldView>()
+                    .any { it.findViewById<TextView>(R.id.fieldLabel).text == "otp" })
+            }
+            assertEquals(1, monitor.hits)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            PasskeyEditorRequests.clear()
         }
     }
 

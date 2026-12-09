@@ -15,9 +15,7 @@ import com.journeyapps.barcodescanner.DecoratedBarcodeView
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
 
 /** Camera frames are decoded locally and are never saved. Permission is requested by the editor. */
-class QrScannerDialog(context: Context, private val scanned: (String) -> Boolean,
-    title: Int = R.string.totp_label, prompt: Int = R.string.totp_scan_prompt,
-    private val invalid: Int = R.string.totp_scan_invalid) : AlertDialog(context) {
+class QrScannerDialog(context: Context, title: Int, private val scanned: (String) -> Boolean) : AlertDialog(context) {
     private val scanner = DecoratedBarcodeView(context)
     private var accepted = false
 
@@ -28,7 +26,7 @@ class QrScannerDialog(context: Context, private val scanned: (String) -> Boolean
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
             addView(TextView(context).apply {
-                setText(prompt)
+                setText(R.string.qr_scan_prompt)
                 setPadding(dp(24), dp(12), dp(24), dp(16))
             })
             addView(scanner, LinearLayout.LayoutParams(-1, dp(320)))
@@ -43,7 +41,7 @@ class QrScannerDialog(context: Context, private val scanned: (String) -> Boolean
             override fun previewStopped() = Unit
             override fun cameraClosed() = Unit
             override fun cameraError(error: Exception) {
-                scanner.setStatusText(context.getString(R.string.totp_camera_unavailable))
+                scanner.setStatusText(context.getString(R.string.qr_camera_unavailable))
             }
         })
         scanner.decodeContinuous(object : BarcodeCallback {
@@ -57,7 +55,7 @@ class QrScannerDialog(context: Context, private val scanned: (String) -> Boolean
         if (!isShowing || accepted) return
         accepted = scanned(text)
         if (accepted) dismiss()
-        else scanner.setStatusText(context.getString(invalid))
+        else scanner.setStatusText(context.getString(R.string.qr_scan_invalid))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -33,6 +33,7 @@ import app.keyra.core.*
 import app.keyra.databinding.ActivityMainBinding
 import app.keyra.storage.*
 import app.keyra.autofill.*
+import app.keyra.passkeys.FidoQr
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import java.io.File
@@ -61,13 +62,13 @@ class MainActivity : AppCompatActivity() {
     private var addExpanded = false
     private var mainMenu: PopupMenu? = null
     private var qrScanner: QrScannerDialog? = null
-    private var pendingQrScan: Pair<EntryDraft, Boolean>? = null
+    private var pendingQrScan: EntryDraft? = null
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val (draft, passkey) = pendingQrScan ?: return@registerForActivityResult
+        val draft = pendingQrScan ?: return@registerForActivityResult
         pendingQrScan = null
         if (model.editing === draft && repo.database.value != null) {
-            if (granted) showQrScanner(draft, passkey)
-            else Toast.makeText(this, if (passkey) R.string.passkey_camera_permission else R.string.totp_camera_permission, Toast.LENGTH_LONG).show()
+            if (granted) showQrScanner(draft)
+            else Toast.makeText(this, R.string.qr_camera_permission, Toast.LENGTH_LONG).show()
         }
     }
     private var lastRootBackAt = -1L
@@ -845,51 +846,52 @@ class MainActivity : AppCompatActivity() {
 
     private fun showEditorMenu(draft: EntryDraft) {
         val popup = PopupMenu(this, binding.menuButton, Gravity.END)
-        (listOf(R.string.add_custom_field, R.string.field_protection, R.string.remove_custom_field, R.string.totp_label) +
-            if (Build.VERSION.SDK_INT >= 34) listOf(R.string.passkey_label) else emptyList()).forEachIndexed { index, title ->
-            popup.menu.add(0, index, index, title)
-        }
+        listOf(R.string.add_custom_field, R.string.field_protection, R.string.remove_custom_field, qrScannerTitle)
+            .forEachIndexed { index, title ->
+                popup.menu.add(0, index, index, title)
+            }
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 0 -> addCustomField(draft)
                 1 -> fieldProtection(draft)
                 2 -> removeCustomField(draft)
                 3 -> scanQr(draft)
-                4 -> scanQr(draft, passkey = true)
             }
             true
         }
         mainMenu = popup; popup.show()
     }
 
-    private fun scanQr(draft: EntryDraft, passkey: Boolean = false) {
+    private val qrScannerTitle get() = if (Build.VERSION.SDK_INT >= 34) R.string.totp_passkey_scan else R.string.totp_label
+
+    private fun scanQr(draft: EntryDraft) {
         if (model.editing !== draft || model.saving.value || repo.database.value == null) return
         hideKeyboard()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            showQrScanner(draft, passkey)
+            showQrScanner(draft)
         } else {
-            pendingQrScan = draft to passkey
+            pendingQrScan = draft
             cameraPermission.launch(Manifest.permission.CAMERA)
         }
     }
 
-    private fun showQrScanner(draft: EntryDraft, passkey: Boolean = false) {
+    private fun showQrScanner(draft: EntryDraft) {
         if (model.editing !== draft || model.saving.value || repo.database.value == null || isFinishing || isDestroyed) return
         qrScanner?.dismiss()
-        val scanner = QrScannerDialog(this, { uri ->
-            if (model.editing !== draft || repo.database.value == null || model.saving.value) false
-            else if (passkey) {
-                if (!app.keyra.passkeys.FidoQr.valid(uri)) false
-                else {
-                    if (app.keyra.passkeys.PasskeyEntryTarget.containsPasskey(draft.values)) toast(getString(R.string.passkey_entry_occupied))
-                    else if (!app.keyra.passkeys.FidoQr.launch(this, uri, draft)) toast(getString(R.string.passkey_qr_unavailable))
+        val scanner = QrScannerDialog(this, qrScannerTitle) { uri ->
+            when {
+                model.editing !== draft || repo.database.value == null || model.saving.value -> false
+                draft.importTotp(uri) -> {
+                    render()
                     true
                 }
+                Build.VERSION.SDK_INT >= 34 && FidoQr.valid(uri) -> {
+                    if (!FidoQr.launch(this, uri, draft)) toast(getString(R.string.passkey_qr_unavailable))
+                    true
+                }
+                else -> false
             }
-            else if (draft.importTotp(uri)) { render(); true } else false
-        }, title = if (passkey) R.string.passkey_label else R.string.totp_label,
-            prompt = if (passkey) R.string.passkey_scan_prompt else R.string.totp_scan_prompt,
-            invalid = if (passkey) R.string.passkey_scan_invalid else R.string.totp_scan_invalid)
+        }
         qrScanner = scanner
         dialogs += scanner
         scanner.setOnDismissListener {
