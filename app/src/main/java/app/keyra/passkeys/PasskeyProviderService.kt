@@ -11,10 +11,8 @@ import androidx.credentials.provider.*
 import app.keyra.KeyraApp
 import app.keyra.R
 import app.keemobile.kotpass.database.KeePassDatabase
-import java.time.Instant
 import app.keyra.core.Passkey
 import app.keemobile.kotpass.models.Entry
-import app.keemobile.kotpass.models.Group
 import kotlinx.coroutines.*
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -72,17 +70,7 @@ class PasskeyProviderService : CredentialProviderService() {
         cancellationSignal.setOnCancelListener { job.cancel() }
     }
     companion object {
-        internal fun liveEntries(db: KeePassDatabase): List<Entry> {
-            val now = Instant.now()
-            return buildList {
-                fun visit(group: Group) {
-                    if (group.uuid == db.content.meta.recycleBinUuid) return
-                    addAll(group.entries.filter { it.times?.expires != true || it.times?.expiryTime?.isAfter(now) == true })
-                    group.groups.forEach(::visit)
-                }
-                visit(db.content.group)
-            }
-        }
+        internal fun liveEntries(db: KeePassDatabase): List<Entry> = app.keyra.selectableVaultEntries(db)
         internal suspend fun entries(context: Context, request: BeginGetCredentialRequest, diagnostic: PasskeyDiagnostics? = null): BeginGetCredentialResponse {
             diagnostic?.stage(PasskeyDiagnostics.Stage.QUERY)
             val repo = (context.applicationContext as KeyraApp).repository

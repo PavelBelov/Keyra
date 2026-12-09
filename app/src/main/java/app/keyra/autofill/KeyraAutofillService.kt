@@ -14,7 +14,9 @@ import java.util.UUID
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-data class FillTarget(val user: AutofillId?, val password: AutofillId?, val packageName: String, val domain: String?, val certificate: String, val expires: Long, val chooseInApp: Boolean = false, val webScheme: String = "https")
+data class FillTarget(val user: AutofillId?, val password: AutofillId?, val packageName: String, val domain: String?, val certificate: String, val expires: Long, val chooseInApp: Boolean = false, val webScheme: String = "https", val otp: List<AutofillId> = emptyList(), val entryId: UUID? = null) {
+    val ids get() = (listOfNotNull(user, password) + otp).distinct()
+}
 object FillRequests {
     private val requests = ConcurrentHashMap<String, FillTarget>()
     fun put(target: FillTarget): String {
@@ -47,22 +49,22 @@ class KeyraAutofillService : AutofillService() {
             val shown = visible && node.visibility == View.VISIBLE
             val html = node.htmlInfo?.attributes.orEmpty().associate { it.first.lowercase(Locale.ROOT) to it.second }
             val tag = node.htmlInfo?.tag
-            val isInput = tag.equals("input", true) || (tag == null && node.inputType != 0)
+            val isInput = tag.equals("input", true) || (tag == null && (node.inputType != 0 || node.autofillType == View.AUTOFILL_TYPE_TEXT))
             node.autofillId?.let { id ->
                 fields += CredentialField(id, scope, node.autofillHints.orEmpty().toList(), html,
-                    listOfNotNull(node.idEntry, node.hint), node.inputType, node.isFocused,
-                    shown && node.isEnabled && isInput && "disabled" !in html && "readonly" !in html)
+                    listOfNotNull(node.idEntry, node.hint, node.contentDescription?.toString()), node.inputType, node.isFocused,
+                    shown && node.isEnabled && isInput && "disabled" !in html && "readonly" !in html, node.maxTextLength)
             }
             repeat(node.childCount) { visit(node.getChildAt(it), scope, shown) }
         }
         repeat(structure.windowNodeCount) { visit(structure.getWindowNodeAt(it).rootViewNode, ++nextScope, true) }
-        val (user, password) = CredentialFields.select(fields)
-        if ((user == null && password == null) || domains.size > 1 || schemes.size > 1 ||
+        val (user, password, otp) = CredentialFields.select(fields)
+        if ((user == null && password == null && otp.isEmpty()) || domains.size > 1 || schemes.size > 1 ||
             schemes.any { it !in setOf("http", "https") } || cancellationSignal.isCanceled) return callback.onSuccess(null)
         val domain = domains.singleOrNull()
         val certificate = runCatching { packageCertificate(packageManager, app) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return callback.onSuccess(null)
         val target = FillTarget(user, password, app, domain, certificate, System.currentTimeMillis() + 120_000,
-            webScheme = schemes.singleOrNull() ?: "https")
+            webScheme = schemes.singleOrNull() ?: "https", otp = otp)
         val repo = (application as KeyraApp).repository
         val database = repo.database.value
         if (database != null) {
@@ -75,7 +77,7 @@ class KeyraAutofillService : AutofillService() {
         }
         val sender = AutofillResponses.authentication(this, target)
         val presentation = AutofillResponses.keyraPresentation(this, getString(R.string.app_name))
-        val ids = listOfNotNull(user, password).toTypedArray()
+        val ids = target.ids.toTypedArray()
         val response = FillResponse.Builder()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             response.setAuthentication(ids, sender, Presentations.Builder().setMenuPresentation(presentation).build())

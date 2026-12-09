@@ -4,13 +4,17 @@ import android.content.Context
 import android.service.autofill.Dataset
 import android.service.autofill.FillResponse
 import android.view.autofill.AutofillId
+import android.view.autofill.AutofillValue
+import android.view.autofill.AutofillManager
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.keemobile.kotpass.models.Entry
+import app.keemobile.kotpass.cryptography.EncryptedValue
 import app.keemobile.kotpass.models.EntryFields
 import app.keemobile.kotpass.models.EntryValue
 import app.keyra.core.Kdbx
+import app.keyra.core.Totp
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +35,9 @@ class AutofillResponsesTest {
         Entry(UUID.randomUUID(), fields = EntryFields.of("Title" to EntryValue.Plain(title),
             "URL" to EntryValue.Plain(url), "UserName" to EntryValue.Plain("synthetic-user"),
             "Password" to EntryValue.Plain("synthetic-password")))
+    private val otpUri = "otpauth://totp/Example?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=6"
+    private fun withTotp(base: Entry = entry(), value: String = otpUri) =
+        base.copy(fields = base.fields + (Totp.FIELD to EntryValue.Encrypted(EncryptedValue.fromString(value))))
 
     @Test fun separateStepsBuildValidResponses() {
         for (target in listOf(target(password = null), target(user = null))) {
@@ -86,6 +93,14 @@ class AutofillResponsesTest {
     private fun authentication(dataset: Dataset) =
         Dataset::class.java.getDeclaredMethod("getAuthentication").invoke(dataset)
 
+    @Suppress("UNCHECKED_CAST")
+    private fun values(dataset: Dataset): List<AutofillValue?> =
+        Dataset::class.java.getDeclaredMethod("getFieldValues").invoke(dataset) as List<AutofillValue?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun ids(dataset: Dataset): List<AutofillId> =
+        Dataset::class.java.getDeclaredMethod("getFieldIds").invoke(dataset) as List<AutofillId>
+
     @Test fun searchIsAlwaysPresentAndOverflowRemainsBounded() {
         val target = target()
         val empty = requireNotNull(AutofillResponses.entries(context, target, emptyList()))
@@ -97,5 +112,63 @@ class AutofillResponsesTest {
         val many = requireNotNull(AutofillResponses.entries(context, target, (1..21).map { entry("Account $it") }))
         assertEquals(20, datasets(many).size)
         assertNotNull(authentication(datasets(many).last()))
+    }
+
+    @Test fun totpSuggestionsContainNoCodeAndRequireFreshGenerationAfterSelection() {
+        val target = target(user = null, password = null).copy(otp = listOf(id()))
+        val valid = withTotp()
+        val response = AutofillResponses.entries(context, target, listOf(entry(), withTotp(value = "invalid"), valid))
+        val datasets = datasets(response)
+        assertEquals(2, datasets.size) // Valid TOTP entry and manual search.
+        for (dataset in datasets) {
+            assertNotNull(authentication(dataset))
+            assertEquals(target.otp, ids(dataset))
+            assertTrue(values(dataset).all { it == null })
+        }
+        val first = AutofillResponses.dataset(context, target, valid, timeMillis = 59_000)
+        val later = AutofillResponses.dataset(context, target, valid, timeMillis = 1_111_111_109_000)
+        assertNull(authentication(first))
+        assertEquals(listOf("287082"), values(first).map { it!!.textValue.toString() })
+        assertEquals(listOf("081804"), values(later).map { it!!.textValue.toString() })
+    }
+
+    @Test fun splitTotpFillsOneCharacterPerFieldAndRejectsMismatchedCodeLengths() {
+        val target = target(user = null, password = null).copy(otp = List(6) { id() })
+        val valid = withTotp()
+        val dataset = AutofillResponses.dataset(context, target, valid, timeMillis = 59_000)
+        assertEquals(target.otp, ids(dataset))
+        assertEquals(listOf("2", "8", "7", "0", "8", "2"), values(dataset).map { it!!.textValue.toString() })
+        val short = target.copy(otp = target.otp.take(5))
+        assertFalse(AutofillResponses.supports(short, valid))
+        assertEquals(1, datasets(AutofillResponses.entries(context, short, listOf(valid))).size)
+    }
+
+    @Test fun totpCandidatesNeedValidSettingsExactDomainAndSignedApplicationBinding() {
+        val target = target(user = null, password = null).copy(otp = listOf(id()))
+        val valid = withTotp()
+        val wrongHost = withTotp(entry(url = "https://example.com.evil.org"))
+        var db = Kdbx.create(Kdbx.credentials("synthetic"))
+        for (entry in listOf(valid, entry(), wrongHost, withTotp(value = "invalid"))) {
+            db = Kdbx.putEntry(db, db.content.group.uuid, entry)
+        }
+        assertEquals(listOf(valid.uuid), AutofillResponses.candidates(db, target).map { it.uuid })
+        val bound = valid.copy(fields = valid.fields + mapOf("AndroidApp" to EntryValue.Plain(target.packageName),
+            "AndroidApp Signature" to EntryValue.Plain(target.certificate)))
+        db = Kdbx.putEntry(db, db.content.group.uuid, bound)
+        assertEquals(listOf(valid.uuid), AutofillResponses.candidates(db, target.copy(domain = null)).map { it.uuid })
+        assertTrue(AutofillResponses.candidates(db, target.copy(domain = null, certificate = "changed")).isEmpty())
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun totpAuthenticationReturnsAnEphemeralDatasetAndUnlockReturnsAResponse() {
+        val target = target(user = null, password = null).copy(otp = listOf(id()), chooseInApp = true)
+        val dataset = AutofillResponses.dataset(context, target, withTotp(), timeMillis = 59_000)
+        val selected = AutofillResponses.authenticationResult(target, dataset)
+        assertNotNull(selected.getParcelableExtra<Dataset>(AutofillManager.EXTRA_AUTHENTICATION_RESULT))
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            assertTrue(selected.getBooleanExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, false))
+        }
+        val unlocked = AutofillResponses.authenticationResult(target.copy(chooseInApp = false), dataset)
+        assertNotNull(unlocked.getParcelableExtra<FillResponse>(AutofillManager.EXTRA_AUTHENTICATION_RESULT))
     }
 }

@@ -238,7 +238,8 @@ class PasskeyProviderActivity : AppCompatActivity() {
 
     private fun prepareCreation() {
         val provider = requireNotNull(PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent))
-        val draft = PasskeyEditorRequests.take(repo, provider.callingAppInfo.packageName)
+        val destination = PasskeyEditorRequests.take(repo, provider.callingAppInfo.packageName)
+        val draft = destination?.draft
         editorDraft = draft
         val request = provider.callingRequest as CreatePublicKeyCredentialRequest
         val json = PasskeyRequests.json(request.requestJson)
@@ -251,7 +252,7 @@ class PasskeyProviderActivity : AppCompatActivity() {
         creationNeedsVerification = PasskeyCreationPolicy.requiresVerification(draft != null, requirement, request.clientDataHash != null)
         diagnostic.number("UV_REQUIRED", if (creationNeedsVerification) 1 else 0)
         if (draft == null) {
-            verifyBefore { creationPicker(rp, name, username) }
+            verifyBefore { creationPicker(rp, name, username, destination?.folder) }
         } else {
             // The system CreateEntry confirmation already collected consent for this request.
             check(!PasskeyEntryTarget.containsPasskey(draft.values))
@@ -261,15 +262,20 @@ class PasskeyProviderActivity : AppCompatActivity() {
         }
     }
 
-    private fun creationPicker(rp: String, name: String, username: String) {
+    private fun creationPicker(rp: String, name: String, username: String, folder: java.util.UUID?) {
         showingProgress = false
-        PasskeyEntryPicker(this, repo, rp, requestLabel, select = { entry ->
+        VaultEntryPicker(this, repo, rp, getString(R.string.passkey_choose_entry) + "\n" + requestLabel,
+            initialGroup = folder,
+            eligibleEntries = PasskeyProviderService::liveEntries,
+            disabledReason = { entry ->
+                getString(R.string.passkey_entry_occupied).takeIf { PasskeyEntryTarget.containsPasskey(entry.fields) }
+            }, select = { entry ->
             val current = repo.database.value?.getEntry { it.uuid == entry.uuid }
             if (current != null && !PasskeyEntryTarget.containsPasskey(current.second.fields))
                 chooseTarget(PasskeyEntryTarget.existing(current.second, current.first.uuid))
         }, add = {
             repo.database.value?.let { db ->
-                chooseTarget(PasskeyEntryTarget.fresh(db.content.group.uuid, "$name (Passkey)", username, rp))
+                chooseTarget(PasskeyEntryTarget.fresh(folder ?: db.content.group.uuid, "$name (Passkey)", username, rp))
             }
         }, cancel = { finish() })
     }

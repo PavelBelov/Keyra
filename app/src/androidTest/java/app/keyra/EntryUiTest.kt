@@ -277,6 +277,54 @@ class EntryUiTest {
         assertNotEquals(saved.uuid, onUiValue { androidx.lifecycle.ViewModelProvider(activity)[MainViewModel::class.java].entry })
     }
 
+    @Test fun passkeyFolderScanCreatesInStartingFolder() {
+        assumeTrue(Build.VERSION.SDK_INT >= 34)
+        PasskeyEditorRequests.arm(repository, null, context.packageName, folderId)
+        val provider = startSyntheticPasskeyCreation()
+        verifySyntheticPasskeyUser(provider)
+        await { provider.findViewById<View>(R.id.addButton)?.isShown == true }
+        onUi { provider.findViewById<View>(R.id.addButton).performClick() }
+        awaitLong { Kdbx.group(repository.database.value!!, folderId)!!.entries.any { Passkey.from(it) != null } }
+        assertTrue(repository.database.value!!.content.group.entries.isEmpty())
+    }
+
+    @Test fun folderQrScannerCreatesTotpInStartingFolder() {
+        openFolder()
+        scanFolderTotp()
+        click(R.id.addButton)
+        awaitLong {
+            Kdbx.group(repository.database.value!!, folderId)!!.entries.any { it.fields[Totp.FIELD] is EntryValue.Encrypted }
+        }
+        val added = Kdbx.group(repository.database.value!!, folderId)!!.entries.single { it.uuid != entryId }
+        assertEquals("Fixture:alice", added.fields.title?.content)
+        await { activity.findViewById<View>(R.id.editButton).isShown }
+    }
+
+    @Test fun folderQrScannerFindsExistingEntryAndAddsProtectedTotp() {
+        openFolder()
+        scanFolderTotp()
+        onUi { activity.findViewById<EditText>(R.id.headerSearch).setText("example.test") }
+        await { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().any { it.text == "UI Synthetic Entry" } }
+        clickPopupText("UI Synthetic Entry")
+        awaitLong {
+            repository.database.value!!.getEntryBy { uuid == entryId }!!.fields[Totp.FIELD] is EntryValue.Encrypted
+        }
+        assertEquals(1, Kdbx.entries(repository.database.value!!).size)
+        assertEquals(password, repository.database.value!!.getEntryBy { uuid == entryId }!!.fields.password?.content)
+    }
+
+    private fun scanFolderTotp() {
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.CAMERA)
+        await { activity.findViewById<View>(R.id.scanButton).isShown }
+        click(R.id.scanButton)
+        val field = MainActivity::class.java.getDeclaredField("qrScanner").apply { isAccessible = true }
+        val handle = QrScannerDialog::class.java.getDeclaredMethod("handleResult", String::class.java).apply { isAccessible = true }
+        await { (field.get(activity) as? QrScannerDialog)?.isShowing == true }
+        onUi { handle.invoke(field.get(activity), "otpauth://totp/Fixture:alice?secret=JBSWY3DPEHPK3PXP") }
+        await { activity.findViewById<EditText>(R.id.headerSearch).isShown }
+        assertEquals("Fixture", onUiValue { activity.findViewById<EditText>(R.id.headerSearch).text.toString() })
+    }
+
     @Test fun passkeyEditorScanSavesDraftInPlaceAndRefreshesEditor() {
         assumeTrue(Build.VERSION.SDK_INT >= 34)
         openEntry(); click(R.id.editButton)
@@ -1024,8 +1072,8 @@ class EntryUiTest {
     @Test fun folderScrollSurvivesEntryAndParentNavigation() {
         runBlocking {
             repository.mutate { db -> db.modifyContent {
-                copy(group = Kdbx.replaceGroup(group, folderId) {
-                    copy(entries = entries + (0 until 60).map { index ->
+                copy(group = Kdbx.replaceGroup(group, folderId) { folder ->
+                    folder.copy(entries = folder.entries + (0 until 60).map { index ->
                         Entry(UUID.randomUUID(), fields = EntryFields.of("Title" to EntryValue.Plain("Folder item $index")))
                     })
                 })
@@ -1093,10 +1141,54 @@ class EntryUiTest {
         await { repository.database.value == null }
     }
 
-    private fun openEntry() {
+    @Test fun selectedTotpSuggestionGeneratesCurrentCodeAndCanBeSelectedAgain() {
+        val uri = "otpauth://totp/Example?secret=JBSWY3DPEHPK3PXP&period=1&digits=6"
+        val certificate = packageCertificate(context.packageManager, context.packageName)
+        runBlocking {
+            repository.mutate { db ->
+                val entry = db.getEntryBy { uuid == entryId }!!
+                Kdbx.putEntry(db, folderId, Kdbx.edit(entry, entry.fields + mapOf(
+                    Totp.FIELD to EntryValue.Encrypted(EncryptedValue.fromString(uri)),
+                    "AndroidApp" to EntryValue.Plain(context.packageName),
+                    "AndroidApp Signature" to EntryValue.Plain(certificate))))
+            }
+        }
+        val otpId = onUiValue { EditText(context).autofillId }
+        val token = FillRequests.put(FillTarget(null, null, context.packageName, null, certificate,
+            System.currentTimeMillis() + 120_000, chooseInApp = true, otp = listOf(otpId), entryId = entryId))
+        try {
+            val settings = Totp.parse(uri)!!
+            onUi {
+                val before = settings.codeAt(System.currentTimeMillis()).value
+                MainActivity::class.java.getDeclaredMethod("chooseAutofill", String::class.java)
+                    .apply { isAccessible = true }.invoke(activity, token)
+                val after = settings.codeAt(System.currentTimeMillis()).value
+                val result = android.app.Activity::class.java.getDeclaredField("mResultData")
+                    .apply { isAccessible = true }.get(activity) as Intent
+                @Suppress("DEPRECATION")
+                val dataset = result.getParcelableExtra<android.service.autofill.Dataset>(android.view.autofill.AutofillManager.EXTRA_AUTHENTICATION_RESULT)!!
+                @Suppress("UNCHECKED_CAST")
+                val values = android.service.autofill.Dataset::class.java.getDeclaredMethod("getFieldValues")
+                    .invoke(dataset) as List<android.view.autofill.AutofillValue>
+                val code = values.single().textValue.toString()
+                assertTrue(code == before || code == after)
+                assertTrue(code.matches(Regex("[0-9]{6}")))
+                if (Build.VERSION.SDK_INT >= 31) {
+                    assertTrue(result.getBooleanExtra(android.view.autofill.AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, false))
+                }
+                assertNotNull(FillRequests.get(token))
+            }
+        } finally { FillRequests.remove(token) }
+    }
+
+    private fun openFolder() {
         await { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().any { it.text.toString() == "QA Folder" } }
         onUi { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().first { it.text.toString() == "QA Folder" }.parent.let { (it as View).parent as View }.performClick() }
         await { activity.findViewById<TextView>(R.id.header).text.toString() == "QA Folder" }
+    }
+
+    private fun openEntry() {
+        openFolder()
         await { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().any { it.text.toString() == "UI Synthetic Entry" } }
         onUi { descendants(activity.findViewById(R.id.content)).filterIsInstance<TextView>().first { it.text.toString() == "UI Synthetic Entry" }.parent.let { (it as View).parent as View }.performClick() }
         await { activity.findViewById<ImageButton>(R.id.editButton).visibility == View.VISIBLE }

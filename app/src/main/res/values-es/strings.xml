@@ -295,4 +295,7 @@
     <string name="qr_camera_permission">Permite el acceso a la cámara para escanear un código QR.</string>
     <string name="qr_camera_unavailable">Cámara no disponible. Cierra el escáner e inténtalo de nuevo.</string>
     <string name="totp_remaining">Quedan %1$d s</string>
+    <string name="scan_qr">Escanear código QR</string>
+    <string name="totp_choose_entry">Guardar TOTP en una entrada</string>
+    <string name="totp_replace">¿Reemplazar el TOTP guardado en esta entrada?</string>
 </resources>

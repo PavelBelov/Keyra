@@ -63,12 +63,14 @@ class MainActivity : AppCompatActivity() {
     private var addExpanded = false
     private var mainMenu: PopupMenu? = null
     private var qrScanner: QrScannerDialog? = null
-    private var pendingQrScan: EntryDraft? = null
+    private data class QrScan(val vault: UUID, val folder: UUID, val draft: EntryDraft?)
+    private var pendingQrScan: QrScan? = null
+    private var totpPicker: VaultEntryPicker? = null
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val draft = pendingQrScan ?: return@registerForActivityResult
+        val scan = pendingQrScan ?: return@registerForActivityResult
         pendingQrScan = null
-        if (model.editing === draft && repo.database.value != null) {
-            if (granted) showQrScanner(draft)
+        if (canScan(scan)) {
+            if (granted) showQrScanner(scan)
             else Toast.makeText(this, R.string.qr_camera_permission, Toast.LENGTH_LONG).show()
         }
     }
@@ -189,6 +191,7 @@ class MainActivity : AppCompatActivity() {
         EntrySearchView.bindSearchControls(binding, close = { closeSearch() }) { query ->
             if (!updatingSearch && model.searching) { model.query = query; filterRows?.invoke(model.query) }
         }
+        binding.scanButton.setOnClickListener { setAddExpanded(false); scanQr() }
         binding.addButton.setOnClickListener { setAddExpanded(!addExpanded) }
         binding.addDismiss.setOnClickListener { setAddExpanded(false) }
         binding.addEntry.setOnClickListener { setAddExpanded(false); hideKeyboard(); editEntry(null) }
@@ -197,6 +200,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val db = repo.database.value
+                if (totpPicker != null) { closeTotpPicker(); return }
                 val atRoot = db != null && !model.saving.value && !model.importingDatabase.value &&
                     model.panel == null && model.generator == null && model.editing == null &&
                     !addExpanded && !model.searching && model.entry == null &&
@@ -232,6 +236,8 @@ class MainActivity : AppCompatActivity() {
             // Clear secrets from views even while the activity is stopped.
             repo.database.collect { db ->
                 if (db == null) {
+                    pendingQrScan = null
+                    closeTotpPicker(restore = false)
                     model.folderScrollStates.clear()
                     model.discardEditing(); model.discardImport(); model.discardConflicts(); model.entry = null; model.query = ""; model.searching = false; model.panel = null; model.syncSourceKind = null
                     mainMenu?.dismiss(); hideKeyboard(); dialogs.toList().forEach { it.dismiss() }; dialogs.clear()
@@ -327,6 +333,9 @@ class MainActivity : AppCompatActivity() {
         repo.activityStopped(this, isChangingConfigurations)
     }
     override fun onDestroy() {
+        totpPicker?.dispose()
+        totpPicker = null
+        pendingQrScan = null
         autofillStatusJob?.cancel(); refreshAutofill = null
         journalJob?.cancel()
         clearImportPassword()
@@ -431,6 +440,7 @@ class MainActivity : AppCompatActivity() {
         }
         updateToolbar(db)
         binding.addButton.visibility = View.GONE
+        binding.scanButton.visibility = View.GONE
         if (db == null) {
             keyCallback = null
             if (repo.store.local.exists()) {
@@ -453,6 +463,9 @@ class MainActivity : AppCompatActivity() {
         if (entry != null) { showEntry(entry); return }
         model.entry = null
         binding.addButton.visibility = if (autofillPicking) View.GONE else View.VISIBLE
+        val currentFolder = model.group ?: db.content.group.uuid
+        binding.scanButton.visibility =
+            if (!autofillPicking && !model.searching && isSelectableVaultFolder(db, currentFolder)) View.VISIBLE else View.GONE
         val fillTarget = model.autofillPickerToken?.let(FillRequests::get)
         if (autofillPicking) {
             if (fillTarget == null) { finish(); return }
@@ -533,7 +546,10 @@ class MainActivity : AppCompatActivity() {
                     val suggested = if (query.isBlank() && fillTarget != null && group.uuid == db.content.group.uuid)
                         AutofillResponses.candidates(db, fillTarget, requireTrusted = false)
                     else emptyList()
-                    search.rows(db, group, query, icons, suggestions = suggested)
+                    val allowed = if (fillTarget != null && fillTarget.otp.isNotEmpty()) Kdbx.entries(db)
+                        .filter { AutofillResponses.supports(fillTarget, it) }.mapTo(hashSetOf()) { it.uuid }
+                    else null
+                    search.rows(db, group, query, icons, allowedEntries = allowed, suggestions = suggested)
                 }
                 if (repo.database.value === db && listAdapter === adapter && model.query == query) {
                     val scrollState = if (!restoreScroll) null else if (model.searching) model.searchScrollState
@@ -887,29 +903,44 @@ class MainActivity : AppCompatActivity() {
 
     private val qrScannerTitle get() = if (Build.VERSION.SDK_INT >= 34) R.string.totp_passkey_scan else R.string.totp_label
 
-    private fun scanQr(draft: EntryDraft) {
-        if (model.editing !== draft || model.saving.value || repo.database.value == null) return
+    private fun scanQr(draft: EntryDraft? = null) {
+        val db = repo.database.value ?: return
+        val scan = QrScan(db.content.group.uuid, draft?.parent ?: model.group ?: db.content.group.uuid, draft)
+        if (!canScan(scan)) return
         hideKeyboard()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            showQrScanner(draft)
+            showQrScanner(scan)
         } else {
-            pendingQrScan = draft
+            pendingQrScan = scan
             cameraPermission.launch(Manifest.permission.CAMERA)
         }
     }
 
-    private fun showQrScanner(draft: EntryDraft) {
-        if (model.editing !== draft || model.saving.value || repo.database.value == null || isFinishing || isDestroyed) return
+    private fun canScan(scan: QrScan): Boolean {
+        val db = repo.database.value ?: return false
+        if (db.content.group.uuid != scan.vault || model.saving.value || isFinishing || isDestroyed) return false
+        if (scan.draft != null) return model.editing === scan.draft
+        return model.editing == null && model.entry == null && model.panel == null && !autofillPicking &&
+            (model.group ?: db.content.group.uuid) == scan.folder && isSelectableVaultFolder(db, scan.folder)
+    }
+
+    private fun showQrScanner(scan: QrScan) {
+        if (!canScan(scan)) return
         qrScanner?.dismiss()
         val scanner = QrScannerDialog(this, qrScannerTitle) { uri ->
             when {
-                model.editing !== draft || repo.database.value == null || model.saving.value -> false
-                draft.importTotp(uri) -> {
+                !canScan(scan) -> false
+                scan.draft?.importTotp(uri) == true -> {
                     render()
                     true
                 }
+                scan.draft == null && Totp.parse(uri) != null -> {
+                    chooseTotpEntry(scan, uri)
+                    true
+                }
                 Build.VERSION.SDK_INT >= 34 && FidoQr.valid(uri) -> {
-                    if (!FidoQr.launch(this, uri, draft)) toast(getString(R.string.passkey_qr_unavailable))
+                    val folder = scan.folder.takeIf { scan.draft == null }
+                    if (!FidoQr.launch(this, uri, scan.draft, folder)) toast(getString(R.string.passkey_qr_unavailable))
                     true
                 }
                 else -> false
@@ -922,6 +953,57 @@ class MainActivity : AppCompatActivity() {
             if (qrScanner === scanner) qrScanner = null
         }
         scanner.show()
+    }
+
+    private fun chooseTotpEntry(scan: QrScan, uri: String) {
+        val label = java.net.URI(uri.trim()).path.orEmpty().trim('/').take(256)
+        val query = label.substringBefore(':').trim()
+        val title = label.ifBlank { getString(R.string.totp_label) }
+
+        fun save(entry: Entry?) {
+            val db = repo.database.value ?: return
+            if (totpPicker == null || db.content.group.uuid != scan.vault) return
+            val location = entry?.let { db.getEntry { current -> current.uuid == it.uuid } }
+            if (entry != null && location == null) return
+            val parent = location?.first?.uuid ?: scan.folder
+            if (!isSelectableVaultFolder(db, parent)) {
+                toast(getString(R.string.ui_the_folder_for_the_new_entry_no_longer_exists_210))
+                return
+            }
+            val draft = EntryDraft(location?.second, parent)
+            check(draft.importTotp(uri))
+            draft.protect(Totp.FIELD, true)
+            if (entry == null) draft.update("Title", title)
+            closeTotpPicker(restore = false)
+            model.discardEditing()
+            model.group = parent
+            model.editing = draft
+            model.searching = false
+            model.query = ""
+            render()
+            model.saveEditing()
+        }
+
+        totpPicker = VaultEntryPicker(this, repo, query, getString(R.string.totp_choose_entry),
+            initialGroup = scan.folder,
+            eligibleEntries = { selectableVaultEntries(it, includeExpired = true) },
+            select = { entry ->
+                if (entry.fields[Totp.FIELD]?.content.isNullOrBlank()) save(entry)
+                else dialog(AlertDialog.Builder(this).setMessage(R.string.totp_replace)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> save(entry) }
+                    .setNegativeButton(android.R.string.cancel, null))
+            },
+            add = { save(null) },
+            cancel = { closeTotpPicker() })
+    }
+
+    private fun closeTotpPicker(restore: Boolean = true) {
+        val picker = totpPicker ?: return
+        totpPicker = null
+        picker.dispose()
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        setContentView(binding.root)
+        if (restore) render()
     }
 
     private fun addCustomField(draft: EntryDraft) {
@@ -1554,6 +1636,13 @@ class MainActivity : AppCompatActivity() {
         val target = FillRequests.get(token) ?: run { finish(); return }
         if (runCatching { packageCertificate(packageManager, target.packageName) }.getOrNull() != target.certificate) { finish(); return }
         val db = repo.database.value ?: return
+        if (target.entryId != null) {
+            val selected = db.getEntryBy { uuid == target.entryId }
+            val trusted = target.domain == null || AutofillResponses.trustedBrowser(repo.store.preferences, target)
+            if (selected == null || !trusted || !AutofillResponses.matches(selected, target)) { finish(); return }
+            finishAutofill(token, selected)
+            return
+        }
         if (!target.chooseInApp) {
             val candidates = if (target.domain == null || AutofillResponses.trustedBrowser(repo.store.preferences, target))
                 AutofillResponses.candidates(db, target) else emptyList()
@@ -1584,7 +1673,12 @@ class MainActivity : AppCompatActivity() {
         if (model.linkingAutofill) return
         val token = model.autofillPickerToken ?: return
         val target = FillRequests.get(token) ?: run { finish(); return }
+        if (!AutofillResponses.supports(target, entry)) return
         if (target.domain != null) {
+            if (AutofillResponses.trustedBrowser(repo.store.preferences, target) && AutofillResponses.matches(entry, target)) {
+                finishAutofill(token, entry)
+                return
+            }
             selectWebsiteAutofillEntry(token, target, entry)
             return
         }
@@ -1640,10 +1734,14 @@ class MainActivity : AppCompatActivity() {
         val target = FillRequests.get(token) ?: return
         val db = repo.database.value ?: return
         if (runCatching { packageCertificate(packageManager, target.packageName) }.getOrNull() != target.certificate) return
-        val dataset = AutofillResponses.dataset(this, target, entry, VaultIcons(db.content.meta.customIcons))
-        val response: android.os.Parcelable = if (target.chooseInApp) dataset
-            else android.service.autofill.FillResponse.Builder().addDataset(dataset).build()
-        FillRequests.remove(token)
-        setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response)); finish()
+        val latest = db.getEntryBy { uuid == entry.uuid } ?: return
+        if (!AutofillResponses.matches(latest, target) ||
+            (target.domain != null && !AutofillResponses.trustedBrowser(repo.store.preferences, target))) return
+        val dataset = AutofillResponses.dataset(this, target, latest, VaultIcons(db.content.meta.customIcons))
+        if (repo.database.value !== db) return
+        val result = AutofillResponses.authenticationResult(target, dataset)
+        // Ephemeral TOTP suggestions can be selected again until the request expires.
+        if (target.otp.isEmpty()) FillRequests.remove(token)
+        setResult(RESULT_OK, result); finish()
     }
 }

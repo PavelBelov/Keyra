@@ -297,4 +297,7 @@
     <string name="qr_camera_permission">Allow camera access to scan a QR code.</string>
     <string name="qr_camera_unavailable">Camera unavailable. Close the scanner and try again.</string>
     <string name="totp_remaining">%1$d s remaining</string>
+    <string name="scan_qr">Scan QR code</string>
+    <string name="totp_choose_entry">Save TOTP to an entry</string>
+    <string name="totp_replace">Replace the TOTP already saved in this entry?</string>
 </resources>
